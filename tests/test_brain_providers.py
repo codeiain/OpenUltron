@@ -96,3 +96,16 @@ def test_claude_code_non_streamed_chat(monkeypatch):
     assert (
         b._chat([{"role": "user", "content": "x"}], tools=False)["content"] == "Done."
     )
+
+
+def test_provider_read_from_keys_file(monkeypatch):
+    """`ultron gui` (macOS/Linux) doesn't load cloud-keys.env into the environment."""
+    from ultron.server import cloud_router
+
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    monkeypatch.setattr(
+        cloud_router, "_load_keys", lambda: {"ULTRON_PROVIDER": "Claude-Code"}
+    )
+    assert b._provider() == "claude-code"
+    monkeypatch.setenv("ULTRON_PROVIDER", "gemini")  # the environment wins
+    assert b._provider() == "gemini"

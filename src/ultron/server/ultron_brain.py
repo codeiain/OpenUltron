@@ -77,7 +77,14 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 
 
 def _provider() -> str:
-    return os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    """ULTRON_PROVIDER from the environment, else cloud-keys.env (``ultron gui`` on
+    macOS/Linux doesn't load that file into the environment)."""
+    name = os.environ.get("ULTRON_PROVIDER")
+    if name is None:
+        from ultron.server.cloud_router import _load_keys
+
+        name = _load_keys().get("ULTRON_PROVIDER", "")
+    return name.strip().lower()
 
 
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
