@@ -12,11 +12,13 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -133,9 +135,114 @@ def _mail_error(exc: MacAppError) -> RuntimeError:
     return RuntimeError(f"Couldn't read Mail: {msg[:200]}")
 
 
+# -- Mail's own local index: instant, but needs Full Disk Access ---------------------
+
+_INDEX_WARNED = {"done": False}
+_COCOA_EPOCH = 978307200  # 2001-01-01, in case a Mail version stores dates that way
+
+
+class _NoIndex(Exception):
+    """Mail's index can't be used (not found, no Full Disk Access, unknown layout)."""
+
+
+def _index_path() -> Path | None:
+    """The newest ~/Library/Mail/V*/MailData/Envelope Index (ULTRON_MAIL_INDEX wins)."""
+    env = os.environ.get("ULTRON_MAIL_INDEX")
+    if env:
+        return Path(env)
+    mail = Path.home() / "Library" / "Mail"
+    try:
+        found = sorted(
+            mail.glob("V*/MailData/Envelope Index"),
+            key=lambda p: int(re.sub(r"\D", "", p.parts[-3]) or 0),
+        )
+    except OSError:  # no Full Disk Access: the folder itself can't be listed
+        return mail / "V?" / "MailData" / "Envelope Index"
+    return found[-1] if found else None
+
+
+def _index_mail(limit: int) -> dict[str, Any]:
+    path = _index_path()
+    if path is None:
+        raise _NoIndex("Mail's index wasn't found")
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error as exc:
+        raise _NoIndex(f"can't open Mail's index ({exc}); Full Disk Access?") from exc
+    try:
+        cols = {
+            t: {r[1] for r in db.execute(f"PRAGMA table_info({t})")}
+            for t in ("messages", "mailboxes", "addresses", "subjects", "summaries")
+        }
+        need = {
+            "ROWID",
+            "sender",
+            "subject",
+            "date_received",
+            "mailbox",
+            "read",
+            "deleted",
+        }
+        if not need <= cols["messages"] or "url" not in cols["mailboxes"]:
+            raise _NoIndex("Mail's index has an unknown layout")
+        has_summary = "summary" in cols["messages"] and "summary" in cols["summaries"]
+        prefix = "m.subject_prefix" if "subject_prefix" in cols["messages"] else "''"
+        where = (
+            "FROM messages m JOIN mailboxes b ON b.ROWID = m.mailbox "
+            "WHERE m.read = 0 AND m.deleted = 0 AND lower(b.url) LIKE '%/inbox'"
+        )
+        total = db.execute(f"SELECT count(*) {where}").fetchone()[0]
+        rows = db.execute(
+            f"SELECT a.address, a.comment, {prefix}, s.subject, "
+            + ("su.summary, " if has_summary else "NULL, ")
+            + "m.date_received "
+            + where.replace(
+                "WHERE",
+                "LEFT JOIN addresses a ON a.ROWID = m.sender "
+                "LEFT JOIN subjects s ON s.ROWID = m.subject "
+                + (
+                    "LEFT JOIN summaries su ON su.ROWID = m.summary "
+                    if has_summary
+                    else ""
+                )
+                + "WHERE",
+            )
+            + " ORDER BY m.date_received DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise _NoIndex(f"can't read Mail's index ({exc}); Full Disk Access?") from exc
+    finally:
+        db.close()
+    messages = []
+    for address, name, pre, subject, summary, received in rows:
+        at = float(received or 0)
+        if at < 1104537600:  # before 2005: stored from 2001, not 1970
+            at += _COCOA_EPOCH
+        subject = f"{pre or ''}{subject or ''}".strip()
+        messages.append(
+            {
+                "from": f"{name} <{address}>" if name else (address or "(unknown)"),
+                "subject": subject or "(no subject)",
+                "date": datetime.fromtimestamp(at)
+                .astimezone()
+                .strftime("%a %d %b %I:%M %p"),
+                "preview": re.sub(r"\s+", " ", summary or "").strip()[:300],
+            }
+        )
+    return {"unread_total": total, "messages": messages}
+
+
 def unread_mail(limit: int = 5) -> dict[str, Any]:
-    """Latest unread messages in Mail's inboxes, newest first (Gmail's shape)."""
+    """Latest unread messages in Mail's inboxes, newest first (Gmail's shape).
+    Mail's local index when Ultron has Full Disk Access (instant); else AppleScript."""
     limit = max(1, min(int(limit or 5), 10))
+    try:
+        return _index_mail(limit)
+    except _NoIndex as why:
+        if not _INDEX_WARNED["done"]:
+            _INDEX_WARNED["done"] = True
+            logger.warning("Mail index not used (%s); reading Mail the slow way", why)
     try:
         listing = _osascript(_LIST)
         timing = [r.split(US)[1:] for r in listing.split(RS) if r.startswith("T" + US)]

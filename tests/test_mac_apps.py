@@ -20,6 +20,7 @@ def _listing(*rows):
 def mac(monkeypatch):
     monkeypatch.setattr(mac_apps.sys, "platform", "darwin")
     monkeypatch.delenv("ULTRON_MAC_APPS", raising=False)
+    monkeypatch.setattr(mac_apps, "_index_path", lambda: None, raising=False)
     for k in ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD", "GOOGLE_CALENDAR_ICS"):
         monkeypatch.delenv(k, raising=False)
 
@@ -135,3 +136,96 @@ def test_calendar_uses_mac_without_ics(monkeypatch, mac):
     )
     assert assistant_tools.calendar_events("tomorrow", 2) == [{"title": "x"}]
     assert seen == {"day": date.today() + timedelta(days=1), "days": 2}
+
+
+# -- Mail's local index (fast path, needs Full Disk Access) ---------------------------
+
+
+def _index(tmp_path, rows):
+    """A small Envelope Index like Mail's: messages + addresses/subjects/summaries."""
+    import sqlite3
+
+    db = tmp_path / "Envelope Index"
+    c = sqlite3.connect(db)
+    c.executescript(
+        """
+        CREATE TABLE mailboxes (ROWID INTEGER PRIMARY KEY, url TEXT);
+        CREATE TABLE addresses (ROWID INTEGER PRIMARY KEY, address TEXT, comment TEXT);
+        CREATE TABLE subjects (ROWID INTEGER PRIMARY KEY, subject TEXT);
+        CREATE TABLE summaries (ROWID INTEGER PRIMARY KEY, summary TEXT);
+        CREATE TABLE messages (ROWID INTEGER PRIMARY KEY, sender INTEGER,
+            subject_prefix TEXT, subject INTEGER, summary INTEGER,
+            date_received INTEGER, mailbox INTEGER, read INTEGER, deleted INTEGER);
+        INSERT INTO mailboxes VALUES (1, 'ews://ABC/Inbox'),
+            (2, 'imap://me@icloud.com/INBOX'), (3, 'ews://ABC/Sent%20Items');
+        """
+    )
+    for i, (box, who, name, prefix, subj, summ, age, read, deleted) in enumerate(
+        rows, 1
+    ):
+        c.execute("INSERT INTO addresses VALUES (?,?,?)", (i, who, name))
+        c.execute("INSERT INTO subjects VALUES (?,?)", (i, subj))
+        c.execute("INSERT INTO summaries VALUES (?,?)", (i, summ))
+        c.execute(
+            "INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+            (i, i, prefix, i, i, int(time.time()) - age, box, read, deleted),
+        )
+    c.commit()
+    c.close()
+    return db
+
+
+import time  # noqa: E402
+
+
+def test_mail_index_unread_inbox_newest_first(tmp_path, monkeypatch, mac):
+    db = _index(
+        tmp_path,
+        [
+            (
+                1,
+                "boss@x.com",
+                "Boss",
+                "Re: ",
+                "Budget",
+                "Please  review\nit.",
+                60,
+                0,
+                0,
+            ),
+            (2, "a@icloud.com", "", "", "Photos", None, 600, 0, 0),
+            (1, "old@x.com", "Old", "", "Read one", "x", 30, 1, 0),  # read
+            (3, "me@x.com", "Me", "", "Sent", "x", 10, 0, 0),  # not an inbox
+            (1, "gone@x.com", "Gone", "", "Deleted", "x", 5, 0, 1),  # deleted
+            (2, "z@x.com", "Z", "", "Oldest", "x", 9000, 0, 0),
+        ],
+    )
+    monkeypatch.setattr(mac_apps, "_index_path", lambda: db)
+    monkeypatch.setattr(
+        mac_apps, "_osascript", lambda s: pytest.fail("used AppleScript")
+    )
+    out = mac_apps.unread_mail(2)
+    assert out["unread_total"] == 3
+    assert [m["subject"] for m in out["messages"]] == ["Re: Budget", "Photos"]
+    assert out["messages"][0]["from"] == "Boss <boss@x.com>"
+    assert out["messages"][1]["from"] == "a@icloud.com"
+    assert out["messages"][0]["preview"] == "Please review it."
+    assert out["messages"][1]["preview"] == ""
+
+
+def test_mail_falls_back_without_the_index(tmp_path, monkeypatch, mac):
+    monkeypatch.setattr(mac_apps, "_index_path", lambda: tmp_path / "missing")
+    monkeypatch.setattr(mac_apps, "_osascript", lambda s: "0")
+    assert mac_apps.unread_mail(5) == {"unread_total": 0, "messages": []}
+
+
+def test_mail_falls_back_on_unknown_layout(tmp_path, monkeypatch, mac):
+    import sqlite3
+
+    db = tmp_path / "Envelope Index"
+    sqlite3.connect(db).execute(
+        "CREATE TABLE messages (ROWID INTEGER)"
+    ).connection.close()
+    monkeypatch.setattr(mac_apps, "_index_path", lambda: db)
+    monkeypatch.setattr(mac_apps, "_osascript", lambda s: "0")
+    assert mac_apps.unread_mail(5)["unread_total"] == 0
