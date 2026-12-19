@@ -15,6 +15,12 @@
     <string>Ultron listens for “Ultron” and your question.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Ultron turns your speech into text on this Mac; audio never leaves it.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Ultron reads your unread email in Mail when you ask about it. It never sends or changes anything.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Ultron reads your calendar events when you ask what's on.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Ultron reads your calendar events when you ask what's on.</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

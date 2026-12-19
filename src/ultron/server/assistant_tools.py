@@ -108,7 +108,7 @@ TOOLS = [
     ),
     _fn(
         "calendar_events",
-        "The user's Google Calendar events for a day ('today', 'tomorrow' or YYYY-MM-DD).",
+        "The user's calendar events for a day ('today', 'tomorrow' or YYYY-MM-DD).",
         {"day": _S, "days": _I},
     ),
     _fn(
@@ -414,6 +414,11 @@ def _day(raw: str | None) -> date:
 
 
 def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, str]]:
+    """Google Calendar (iCal link) when set up; otherwise, on a Mac, the Calendar app."""
+    from ultron.server import mac_apps
+
+    if not os.environ.get("GOOGLE_CALENDAR_ICS", "").strip() and mac_apps.enabled():
+        return mac_apps.calendar_events(_day(day), days or 1)
     import recurring_ical_events
 
     start = datetime.combine(_day(day), datetime.min.time()).astimezone()

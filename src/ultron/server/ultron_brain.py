@@ -161,7 +161,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "check_email",
-            "description": "List the user's latest unread Gmail messages (sender, subject, date, preview).",
+            "description": "List the user's latest unread email (sender, subject, date, preview).",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -268,7 +268,12 @@ def _preview(msg: email.message.Message, limit: int = 300) -> str:
 
 
 def check_email(limit: int = 5) -> dict[str, Any]:
-    """Latest unread inbox messages. Read-only: nothing is marked as read."""
+    """Latest unread inbox messages. Read-only: nothing is marked as read.
+    Gmail when set up; otherwise, on a Mac, the Mail app."""
+    from ultron.server import mac_apps
+
+    if not os.environ.get("GMAIL_ADDRESS", "").strip() and mac_apps.enabled():
+        return mac_apps.unread_mail(limit)
     addr, pw = _creds()
     limit = max(1, min(int(limit or 5), 10))
     with imaplib.IMAP4_SSL("imap.gmail.com", timeout=20) as imap:
@@ -423,7 +428,7 @@ def web_search(query: str) -> list[dict[str, str]]:
 
 
 _GUARD_INTRO = (
-    "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
+    "You have tools for live data (get_weather, web_search), email (check_email, draft_email) and "
     "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
     "clean_temp_files, startup_apps, set_startup_app), and Ultron's own separate browser (browser_open, "
     "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
@@ -439,7 +444,7 @@ _GUARD_DESKTOP = (
 )
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
-    "Google Calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
+    "the user's calendar (calendar_events, add_calendar_event), morning_brief, read_screen (private, local), "
     "media_control, set_brightness, files (find_files, open_file, move_file), read_clipboard, lock_pc and power. "
 )
 _GUARD_BUGBOUNTY = (
@@ -1067,6 +1072,8 @@ def _voice_setup() -> str:
 
 # The Ultron window follows this; "mini": the desktop app floats it small on top.
 _VISION = {"at": 0.0, "on": False, "mini": False}
+# Quiet mode (the Mac app's menu): answers as text only; the HUD reads it from events.
+_QUIET = {"on": False}
 
 
 def _vision(on: bool) -> str:
@@ -2044,6 +2051,14 @@ def ultron_vision(request: Request, on: bool, mini: bool = False) -> dict[str, A
     return {"on": _VISION["on"], "mini": _VISION["mini"]}
 
 
+@ultron_router.post("/v1/ultron/quiet")
+def ultron_quiet(request: Request, on: bool) -> dict[str, Any]:
+    """Quiet mode on/off: no spoken answers anywhere, text only."""
+    _check(request)
+    _QUIET["on"] = on
+    return {"on": on}
+
+
 @ultron_router.post("/v1/ultron/pilot")
 def ultron_pilot(request: Request, on: bool) -> dict[str, Any]:
     """The HUD's Pilot button and the tray menu turn Pilot mode on or off."""
@@ -2413,6 +2428,7 @@ def ultron_events(
         "vision_at": _VISION["at"],
         "vision_on": _VISION["on"],
         "vision_mini": _VISION["mini"],
+        "quiet": _QUIET["on"],
         "pilot_on": pilot_mode.active(),
         "pilot_status": pilot_mode.STATE["status"],
         "pilot_step": pilot_mode.STATE["step"],
