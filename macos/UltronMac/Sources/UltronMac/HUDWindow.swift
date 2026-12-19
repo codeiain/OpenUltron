@@ -9,6 +9,9 @@ final class HUDWindow: NSObject, WKUIDelegate, NSWindowDelegate {
     private var web: WKWebView?
 
     func show(_ url: URL) {
+        // While the HUD is open Ultron is a normal app (Dock, Cmd-Tab), so its
+        // full-screen space can be reached; menu-bar only again when it closes.
+        NSApp.setActivationPolicy(.regular)
         if let window {
             if web?.url != url { web?.load(URLRequest(url: url)) }
             window.makeKeyAndOrderFront(nil)
@@ -24,6 +27,8 @@ final class HUDWindow: NSObject, WKUIDelegate, NSWindowDelegate {
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
         win.title = "Ultron"
+        // A menu-bar app's windows can't go full screen unless they say so.
+        win.collectionBehavior = [.fullScreenPrimary, .managed]
         win.contentView = web
         win.isReleasedWhenClosed = false
         win.delegate = self
@@ -47,6 +52,8 @@ final class HUDWindow: NSObject, WKUIDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
+        NSApp.setActivationPolicy(.accessory)
         // Stop the page so its mic and polling end with the window.
         web?.load(URLRequest(url: URL(string: "about:blank")!))
     }
