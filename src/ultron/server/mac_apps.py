@@ -9,6 +9,7 @@ prompt goes to whichever app started this server (Ultron.app normally).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import subprocess
@@ -18,6 +19,7 @@ import time
 from datetime import date, datetime, timedelta
 from typing import Any
 
+logger = logging.getLogger(__name__)
 US, RS = "\x1f", "\x1e"  # unit / record separators in AppleScript output
 
 
@@ -30,6 +32,7 @@ def enabled() -> bool:
 
 
 def _osascript(script: str, timeout: float = 90) -> str:
+    t = time.time()
     try:
         r = subprocess.run(
             ["/usr/bin/osascript", "-"],
@@ -40,6 +43,11 @@ def _osascript(script: str, timeout: float = 90) -> str:
         )
     except subprocess.TimeoutExpired as exc:
         raise MacAppError("Mail took too long to answer") from exc
+    took = time.time() - t
+    if took > 5:  # slow Mail is worth knowing about
+        what = "previews" if "content of m" in script else "listing"
+        steps = [x for x in r.stdout.split(RS) if x.startswith("T" + US)]
+        logger.warning("Mail %s took %.1fs %s", what, took, steps)
     if r.returncode:
         raise MacAppError(r.stderr.strip() or f"osascript exited {r.returncode}")
     return r.stdout.rstrip("\n")
@@ -47,7 +55,9 @@ def _osascript(script: str, timeout: float = 90) -> str:
 
 # -- Mail -----------------------------------------------------------------------------
 
-# One search of the inbox (at most 100 unread looked at); the age in seconds avoids
+# Fast: per account inbox, one bulk read of each property for its newest 60 messages
+# (message 1 is the newest), instead of searching every message. Older unread mail is
+# left out of the list; the unread total still counts it. The age in seconds avoids
 # locale date formats.
 _LIST = """
 set US to character id 31
@@ -56,15 +66,35 @@ set now to current date
 tell application "Mail"
     set n to unread count of inbox
     if n is 0 then return "0"
-    set unread to (messages of inbox whose read status is false)
-    set k to count of unread
-    if k > 100 then set k to 100
     set out to (n as text)
-    repeat with i from 1 to k
-        set m to item i of unread
-        set age to ((date received of m) - now) as integer
-        set out to out & RS & ((id of m) as text) & US & ((sender of m) as text) ¬
-            & US & ((subject of m) as text) & US & (age as text)
+    -- timing rows (3 fields, skipped by the parser; logged when Mail is slow)
+    set took to ((current date) - now) as text
+    set out to out & RS & "T" & US & "unread count" & US & took
+    set boxes to mailboxes of inbox
+    repeat with j from 1 to count of boxes
+        set mb to item j of boxes
+        set t0 to current date
+        if (unread count of mb) > 0 then
+            set k to count of messages of mb
+            if k > 60 then set k to 60
+            -- straight from the mailbox: one Apple event per property, not per message
+            set rFlags to read status of (messages 1 thru k of mb)
+            set rIds to id of (messages 1 thru k of mb)
+            set rFroms to sender of (messages 1 thru k of mb)
+            set rSubs to subject of (messages 1 thru k of mb)
+            set rDates to date received of (messages 1 thru k of mb)
+            repeat with i from 1 to k
+                if not (item i of rFlags) then
+                    set age to ((item i of rDates) - now) as integer
+                    set loc to ((item i of rIds) as text) & "@" & j & "@" & i
+                    set out to out & RS & loc & US ¬
+                        & ((item i of rFroms) as text) & US ¬
+                        & ((item i of rSubs) as text) & US & (age as text)
+                end if
+            end repeat
+        end if
+        set took to ((current date) - t0) as text
+        set out to out & RS & "T" & US & (name of account of mb) & US & took
     end repeat
 end tell
 return out
@@ -75,11 +105,17 @@ set US to character id 31
 set RS to character id 30
 set out to {}
 tell application "Mail"
-    repeat with theId in %s
-        set m to first message of inbox whose id is (theId as integer)
+    set boxes to mailboxes of inbox
+    repeat with r in %s
+        set mb to item (item 2 of r) of boxes
+        set m to message (item 3 of r) of mb
+        -- new mail may have shifted the positions: then look it up by id
+        if (id of m) is not (item 1 of r) then
+            set m to first message of mb whose id is (item 1 of r)
+        end if
         set c to content of m
         if (length of c) > 600 then set c to text 1 thru 600 of c
-        set end of out to (theId as text) & US & c
+        set end of out to ((item 1 of r) as text) & US & c
     end repeat
 end tell
 set AppleScript's text item delimiters to RS
@@ -102,6 +138,9 @@ def unread_mail(limit: int = 5) -> dict[str, Any]:
     limit = max(1, min(int(limit or 5), 10))
     try:
         listing = _osascript(_LIST)
+        timing = [r.split(US)[1:] for r in listing.split(RS) if r.startswith("T" + US)]
+        if timing:
+            logger.info("Mail listing steps (s): %s", timing)
         total, *rows = listing.split(RS)
         if not rows:
             return {"unread_total": 0, "messages": []}
@@ -111,15 +150,17 @@ def unread_mail(limit: int = 5) -> dict[str, Any]:
             parts = row.split(US)
             if len(parts) != 4:
                 continue
-            mid, sender, subject, age = parts
+            loc, sender, subject, age = parts
+            mid, _, place = loc.partition("@")  # id@inbox number@position
+            box, _, pos = place.partition("@")
             try:
                 at = now + int(age)
             except ValueError:
                 at = now
-            found.append((at, mid, sender, subject))
+            found.append((at, mid, sender, subject, box or "1", pos or "1"))
         found.sort(reverse=True)
         chosen = found[:limit]
-        ids = "{" + ", ".join(mid for _, mid, _, _ in chosen) + "}"
+        ids = "{" + ", ".join(f"{{{m}, {b}, {p}}}" for _, m, _, _, b, p in chosen) + "}"
         previews = {}
         for item in _osascript(_PREVIEWS % ids).split(RS):
             mid, _, body = item.partition(US)
@@ -139,7 +180,7 @@ def unread_mail(limit: int = 5) -> dict[str, Any]:
                 .strftime("%a %d %b %I:%M %p"),
                 "preview": previews.get(mid, ""),
             }
-            for at, mid, sender, subject in chosen
+            for at, mid, sender, subject, _, _ in chosen
         ],
     }
 

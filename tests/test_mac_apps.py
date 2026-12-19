@@ -40,9 +40,9 @@ def test_unread_mail_newest_first_with_previews(monkeypatch, mac):
         scripts.append(script)
         if len(scripts) == 1:
             return _listing(
-                (11, "Old <old@x.com>", "Old news", -7200),
-                (12, "Boss <boss@x.com>", "Budget", -60),
-                (13, "Shop <s@x.com>", "missing value", -600),
+                ("11@1@9", "Old <old@x.com>", "Old news", -7200),
+                ("12@2@1", "Boss <boss@x.com>", "Budget", -60),
+                ("13@1@4", "Shop <s@x.com>", "missing value", -600),
             )
         return RS.join(
             [f"12{US}Please review the  budget\nby Friday.", f"13{US}Sale now on"]
@@ -55,7 +55,8 @@ def test_unread_mail_newest_first_with_previews(monkeypatch, mac):
     assert out["messages"][0]["from"] == "Boss <boss@x.com>"
     assert out["messages"][0]["preview"] == "Please review the budget by Friday."
     assert out["messages"][0]["date"]  # a readable time
-    assert "{12, 13}" in scripts[1]  # only the chosen ones are opened
+    # only the chosen ones are opened, straight from their inbox and position
+    assert "{{12, 2, 1}, {13, 1, 4}}" in scripts[1]
     assert "read status" not in scripts[1]  # reading never marks as read
 
 

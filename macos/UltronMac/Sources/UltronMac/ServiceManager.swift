@@ -40,9 +40,18 @@ final class ServiceManager {
         throw Failure.timedOut
     }
 
+    /// Ask everything it started to stop; force-stop whatever is still running after
+    /// 3 s (the server waits for a slow request, e.g. Mail, before it exits).
     func stop() {
-        for p in started where p.isRunning { Self.killTree(p.processIdentifier) }
+        var pids: [pid_t] = []
+        for p in started where p.isRunning { pids += Self.tree(p.processIdentifier) }
         started.removeAll()
+        pids.forEach { kill($0, SIGTERM) }
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, pids.contains(where: { kill($0, 0) == 0 }) {
+            usleep(100_000)
+        }
+        pids.filter { kill($0, 0) == 0 }.forEach { kill($0, SIGKILL) }
     }
 
     // MARK: helpers
@@ -110,8 +119,8 @@ final class ServiceManager {
         }
     }
 
-    /// `ultron gui` runs npm, which runs vite: stop the whole family.
-    nonisolated static func killTree(_ pid: pid_t) {
+    /// A process and all its descendants (`ultron gui` runs npm, which runs vite).
+    nonisolated static func tree(_ pid: pid_t) -> [pid_t] {
         let pgrep = Process()
         pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
         pgrep.arguments = ["-P", String(pid)]
@@ -121,7 +130,6 @@ final class ServiceManager {
         pgrep.waitUntilExit()
         let kids = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .split(whereSeparator: \.isNewline).compactMap { pid_t($0) }
-        for kid in kids { killTree(kid) }
-        kill(pid, SIGTERM)
+        return kids.flatMap(tree) + [pid]
     }
 }
