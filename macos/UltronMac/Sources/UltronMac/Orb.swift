@@ -6,10 +6,11 @@ final class Orb {
     let panel: NSPanel
     private let view: OrbView
 
-    init(onClick: @escaping () -> Void) {
+    init(onClick: @escaping () -> Void, menu: @escaping () -> NSMenu) {
         let size = NSSize(width: 96, height: 124)
         view = OrbView(frame: NSRect(origin: .zero, size: size))
         view.onClick = onClick
+        view.menuProvider = menu
         panel = NSPanel(
             contentRect: NSRect(origin: Orb.savedOrigin(size), size: size),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -41,6 +42,7 @@ final class Orb {
 
 final class OrbView: NSView {
     var onClick: () -> Void = {}
+    var menuProvider: () -> NSMenu? = { nil }
     var state: UltronState = .starting { didSet { needsDisplay = true } }
     private var phase: CGFloat = 0
     private var dragStart: NSPoint?
@@ -88,7 +90,18 @@ final class OrbView: NSView {
         label.draw(at: NSPoint(x: bounds.midX - label.size().width / 2, y: 4))
     }
 
+    /// Right-click (or Control-click) shows the app's menu: the menu-bar icon can
+    /// hide behind the notch on smaller MacBook screens.
+    override func rightMouseDown(with e: NSEvent) {
+        guard let menu = menuProvider() else { return }
+        NSMenu.popUpContextMenu(menu, with: e, for: self)
+    }
+
     override func mouseDown(with e: NSEvent) {
+        if e.modifierFlags.contains(.control) {
+            rightMouseDown(with: e)
+            return
+        }
         dragStart = e.locationInWindow
         moved = false
     }
@@ -102,6 +115,7 @@ final class OrbView: NSView {
     }
 
     override func mouseUp(with e: NSEvent) {
+        guard dragStart != nil else { return }
         if moved, let o = window?.frame.origin {
             UserDefaults.standard.set(Double(o.x), forKey: "orbX")
             UserDefaults.standard.set(Double(o.y), forKey: "orbY")

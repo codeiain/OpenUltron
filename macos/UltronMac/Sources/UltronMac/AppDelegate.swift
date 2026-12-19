@@ -48,7 +48,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in Task { @MainActor in self?.openHUD() } }
 
         client = UltronClient(base: services.api)
-        orb = Orb(onClick: { [weak self] in self?.openHUD() })
+        orb = Orb(
+            onClick: { [weak self] in self?.openHUD() },
+            menu: { [weak self] in self?.buildMenu() ?? NSMenu() })
         bubble.anchor = { [weak self] in self?.orb.frame }
         if !UserDefaults.standard.bool(forKey: "orbHidden") { orb.show() }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -207,7 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         button.toolTip = "Ultron: \(state.label)"
+        statusItem.menu = buildMenu()
+    }
 
+    private func buildMenu() -> NSMenu {
         let menu = NSMenu()
         let status = NSMenuItem(title: "Ultron: \(state.label)", action: nil, keyEquivalent: "")
         status.isEnabled = false
@@ -222,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Restart Ultron", #selector(restartFromMenu)))
         menu.addItem(item("Quit Ultron", #selector(quit), key: "q"))
-        statusItem.menu = menu
+        return menu
     }
 
     private func item(_ title: String, _ action: Selector, key: String = "", on: Bool? = nil) -> NSMenuItem {
