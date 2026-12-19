@@ -39,6 +39,7 @@ import tomllib
 
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
+from ultron.server import mac_apps
 from ultron.server.ultron_safety import _lock, db, looks_secret
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,30 @@ TOOLS = [
         ["text"],
     ),
     _fn("list_reminders", "List upcoming reminders."),
+    *(
+        [
+            _fn(
+                "reminder_list",
+                "What's on one of the user's Apple Reminders lists (e.g. Shopping).",
+                {"list": _S},
+                ["list"],
+            ),
+            _fn(
+                "add_to_list",
+                "Add an item to one of the user's Apple Reminders lists (e.g. milk to Shopping).",
+                {"item": _S, "list": _S},
+                ["item", "list"],
+            ),
+            _fn(
+                "complete_reminder",
+                "Mark an Apple Reminders item done by its words.",
+                {"text": _S},
+                ["text"],
+            ),
+        ]
+        if mac_apps.enabled()
+        else []
+    ),
     _fn(
         "cancel_reminder",
         "Cancel a reminder by its id or words.",
@@ -666,7 +691,40 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "INSERT INTO reminders (due, text) VALUES (?,?)",
                 (when.timestamp(), text),
             )
-        return f"Reminder set for {_nice(when)}: {text}"
+        done = f"Reminder set for {_nice(when)}: {text}"
+        if mac_apps.enabled():  # also on the phone and Watch; Ultron still says it
+            try:
+                done += f" Also added to Apple Reminders ({mac_apps.add_reminder(text, when)})."
+            except RuntimeError as exc:
+                done += f" (Not added to Apple Reminders: {exc})"
+        return done
+
+    if name in ("list_reminders", "reminder_list") and mac_apps.enabled():
+        return _untrusted(
+            "the user's Reminders (titles can come from shared lists)",
+            mac_apps.list_reminders(args.get("list") or None),
+        )
+
+    if name == "reminder_list":
+        return "Reminders lists are only on a Mac."
+
+    if name == "add_to_list":
+        item = str(args.get("item", "")).strip()[:200]
+        if not _asked(said, r"\b(add|put|stick|list)\b"):
+            return "Only add to a list when the user asked."
+        if not mac_apps.enabled():
+            return "Reminders lists are only on a Mac."
+        if not item:
+            return "I need the item to add."
+        where = mac_apps.add_reminder(item, None, args.get("list") or None)
+        return f"Added {item} to {where}."
+
+    if name == "complete_reminder":
+        if not _asked(said, r"\b(done|complete|completed|tick|check(ed)? off|finished|mark)\b"):
+            return "Only tick off reminders the user asked about."
+        if not mac_apps.enabled():
+            return "Reminders lists are only on a Mac."
+        return mac_apps.complete_reminder(str(args.get("text", "")))
 
     if name == "list_reminders":
         with _lock, db() as con:
@@ -692,7 +750,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "UPDATE reminders SET done=1 WHERE done=0 AND text LIKE ?",
                     (f"%{key}%",),
                 ).rowcount
-        return f"Cancelled {n} reminder(s)." if n else "No matching reminder."
+        out = f"Cancelled {n} reminder(s)." if n else "No matching reminder."
+        if mac_apps.enabled() and not key.isdigit():  # off the phone too
+            try:
+                out += " " + mac_apps.complete_reminder(key)
+            except RuntimeError as exc:
+                out += f" (Apple Reminders: {exc})"
+        return out
 
     if name == "calendar_events":
         return _untrusted(

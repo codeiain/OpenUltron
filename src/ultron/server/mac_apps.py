@@ -365,3 +365,159 @@ def calendar_events(day: date, days: int = 1) -> list[dict[str, str]]:
             }
         )
     return out
+
+
+# -- Reminders ------------------------------------------------------------------------
+# Ultron's reminders also go to Apple Reminders (so they reach the phone and Watch),
+# and the user's Reminders lists can be read, added to and ticked off. Never deletes.
+
+_REMINDERS_DENIED = (
+    "Ultron can't use Reminders yet: allow it in System Settings › "
+    "Privacy & Security › Reminders."
+)
+
+
+def _reminder_store() -> Any:
+    try:
+        import EventKit
+    except ImportError as exc:
+        raise RuntimeError("pyobjc-framework-EventKit isn't installed") from exc
+    store = EventKit.EKEventStore.alloc().init()
+    kind = EventKit.EKEntityTypeReminder
+    full = getattr(EventKit, "EKAuthorizationStatusFullAccess", 3)
+    if EventKit.EKEventStore.authorizationStatusForEntityType_(kind) != full:
+        done, granted = threading.Event(), [False]
+
+        def answered(ok, _err):
+            granted[0] = bool(ok)
+            done.set()
+
+        if hasattr(store, "requestFullAccessToRemindersWithCompletion_"):
+            store.requestFullAccessToRemindersWithCompletion_(answered)
+        else:  # macOS 13 and older
+            store.requestAccessToEntityType_completion_(kind, answered)
+        done.wait(120)
+        if not granted[0]:
+            raise RuntimeError(_REMINDERS_DENIED)
+    return store
+
+
+def _lists(store: Any) -> list[Any]:
+    import EventKit
+
+    return list(store.calendarsForEntityType_(EventKit.EKEntityTypeReminder) or [])
+
+
+def _find_list(store: Any, name: str | None) -> Any:
+    """The named list (case-insensitive, then by start), or the default list."""
+    if not name:
+        return store.defaultCalendarForNewReminders()
+    lists = _lists(store)
+    want = name.strip().lower()
+    for match in (
+        lambda t: t == want,
+        lambda t: t.startswith(want) or want.startswith(t),
+        lambda t: want in t,
+    ):
+        found = [c for c in lists if match(str(c.title()).lower())]
+        if found:
+            return found[0]
+    names = ", ".join(str(c.title()) for c in lists)
+    raise RuntimeError(f"No Reminders list called {name!r}. Lists: {names}")
+
+
+def _incomplete(store: Any, lists: list[Any] | None) -> list[Any]:
+    pred = store.predicateForIncompleteRemindersWithDueDateStarting_ending_calendars_(
+        None, None, lists
+    )
+    done, found = threading.Event(), []
+
+    def got(items):
+        found.extend(items or [])
+        done.set()
+
+    store.fetchRemindersMatchingPredicate_completion_(pred, got)
+    done.wait(30)
+    return found
+
+
+def _due(reminder: Any) -> tuple[str, float | None]:
+    """(readable due date, timestamp) or ("", None) when it has none."""
+    comps = reminder.dueDateComponents()
+    if comps is None:
+        return "", None
+    from Foundation import NSCalendar
+
+    when = NSCalendar.currentCalendar().dateFromComponents_(comps)
+    if when is None:
+        return "", None
+    ts = when.timeIntervalSince1970()
+    at = datetime.fromtimestamp(ts).astimezone()
+    timed = comps.hour() not in (None, 0x7FFFFFFFFFFFFFFF)  # NSDateComponentUndefined
+    return f"{at:%a %d %b}" + (f" {at:%I:%M %p}" if timed else ""), ts
+
+
+def add_reminder(
+    text: str, due: datetime | None = None, list_name: str | None = None
+) -> str:
+    """Add a reminder (with an alert at `due`, if given). Returns the list's name."""
+    import EventKit
+    from Foundation import NSCalendar, NSDate
+
+    store = _reminder_store()
+    target = _find_list(store, list_name)
+    r = EventKit.EKReminder.reminderWithEventStore_(store)
+    r.setTitle_(text[:200])
+    r.setCalendar_(target)
+    if due is not None:
+        when = NSDate.dateWithTimeIntervalSince1970_(due.timestamp())
+        units = 4 | 8 | 16 | 32 | 64  # year, month, day, hour, minute
+        r.setDueDateComponents_(
+            NSCalendar.currentCalendar().components_fromDate_(units, when)
+        )
+        r.addAlarm_(EventKit.EKAlarm.alarmWithAbsoluteDate_(when))
+    ok, err = store.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Couldn't save to Reminders: {err}")
+    return str(target.title())
+
+
+def list_reminders(list_name: str | None = None) -> list[dict[str, str]]:
+    """Incomplete reminders: one list, or every list (soonest due first)."""
+    store = _reminder_store()
+    lists = [_find_list(store, list_name)] if list_name else None
+    found = []
+    for r in _incomplete(store, lists):
+        due, ts = _due(r)
+        found.append(
+            (
+                ts is None,  # dated first, soonest first; undated after
+                ts or 0.0,
+                {
+                    "title": str(r.title() or "")[:200],
+                    "list": str(r.calendar().title()),
+                    "due": due,
+                },
+            )
+        )
+    return [item for _, _, item in sorted(found, key=lambda f: f[:2])][:50]
+
+
+def complete_reminder(text: str) -> str:
+    """Tick off the incomplete reminder whose title matches `text` (never deletes)."""
+    store = _reminder_store()
+    want = text.strip().lower()
+    items = _incomplete(store, None)
+    exact = [r for r in items if str(r.title()).strip().lower() == want]
+    found = exact or [r for r in items if want and want in str(r.title()).lower()]
+    if not found:
+        return f"No open reminder matching {text!r}."
+    if len(found) > 1:
+        names = "; ".join(f"{r.title()} ({r.calendar().title()})" for r in found[:5])
+        return f"Several match {text!r}: {names}. Which one?"
+    r = found[0]
+    r.setCompleted_(True)
+    ok, err = store.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"Couldn't update Reminders: {err}")
+    return f"Marked done in Reminders: {r.title()}"
