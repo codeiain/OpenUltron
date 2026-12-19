@@ -251,8 +251,8 @@ export function UltronPage() {
     onPhone() || localStorage.getItem('ultron.toured') ? null : 0,
   );
   const tourRef = useRef(tour);
-  // A thank-you note each time Ultron starts (a new window); one click closes it.
-  const [support, setSupport] = useState(() => !onPhone() && !sessionStorage.getItem('ultron.support'));
+  // The upstream "month, wrapped" support note is turned off in this fork.
+  const [support, setSupport] = useState(false);
   const closeSupport = () => (sessionStorage.setItem('ultron.support', '1'), setSupport(false));
   const [month, setMonth] = useState({ done: 0, days: 0 });
   const [cup, setCup] = useState(0);
