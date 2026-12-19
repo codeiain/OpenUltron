@@ -1,0 +1,71 @@
+import XCTest
+@testable import UltronCore
+
+final class WakeTests: XCTestCase {
+    func testWakeVariants() {
+        for said in ["Ultron", "hey ultron", "Okay, Altron.", "Ultra on", "ul tron", "Ultrón"] {
+            XCTAssertTrue(Wake.split(said).heard, said)
+        }
+    }
+
+    func testWakeWithQuestion() {
+        let r = Wake.split("Hey Ultron, what's the time?")
+        XCTAssertTrue(r.heard)
+        XCTAssertEqual(r.question, "what's the time?")
+        XCTAssertEqual(Wake.split("so ultron what time is it").question, "what time is it")
+    }
+
+    func testNoWake() {
+        XCTAssertFalse(Wake.split("ultraviolet light").heard)
+        XCTAssertFalse(Wake.split("what's the weather").heard)
+    }
+}
+
+final class SentenceTests: XCTestCase {
+    func testSentences() {
+        var s = SentenceSplitter()
+        XCTAssertEqual(s.push("Hello sir. It is"), ["Hello sir."])
+        XCTAssertEqual(s.push(" nine degrees! Wind"), ["It is nine degrees!"])
+        XCTAssertEqual(s.push(" is calm"), [])
+    }
+
+    func testFlushRemainder() {
+        var s = SentenceSplitter()
+        _ = s.push("No punctuation here")
+        XCTAssertEqual(s.flush(), "No punctuation here")
+        XCTAssertNil(s.flush())
+    }
+}
+
+final class APITests: XCTestCase {
+    func testEventsDecode() throws {
+        let json = #"{"events":[{"text":"Call Mom","ts":1797700000.5}],"hud_listening":true,"restart_at":12.0,"look":"orb","pilot_on":false}"#
+        let e = try JSONDecoder().decode(EventsResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(e.events.first?.text, "Call Mom")
+        XCTAssertTrue(e.hudListening)
+        XCTAssertEqual(e.restartAt, 12.0)
+        let empty = try JSONDecoder().decode(EventsResponse.self, from: Data("{}".utf8))
+        XCTAssertTrue(empty.events.isEmpty)
+        XCTAssertFalse(empty.hudListening)
+    }
+
+    func testReplyRequestEncodes() throws {
+        let req = ReplyRequest(conversationId: "desktop", messages: [Message(role: "user", content: "hi")])
+        let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(req)) as! [String: Any]
+        XCTAssertEqual(obj["conversation_id"] as? String, "desktop")
+        XCTAssertEqual((obj["messages"] as? [[String: String]])?.first?["content"], "hi")
+    }
+}
+
+final class ServicesTests: XCTestCase {
+    func testCommands() {
+        let repo = URL(fileURLWithPath: "/r")
+        XCTAssertEqual(
+            Services.serverCommand(repo: repo, apiPort: 8000),
+            ["/r/.venv/bin/python", "-m", "ultron.cli", "serve", "--port", "8000"])
+        XCTAssertEqual(
+            Services.hudCommand(repo: repo, apiPort: 8000, hudPort: 5174),
+            ["/r/.venv/bin/ultron", "gui", "--no-browser", "--no-server",
+             "--api-port", "8000", "--frontend-port", "5174"])
+    }
+}
