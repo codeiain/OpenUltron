@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return
             }
             settle()
+            client.quiet(quiet)
             startEvents()
             if let why = await ears.start() {
                 state = .error(why)
@@ -164,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         ears.hold("hud", hudListening)  // the HUD's own mic is on
                     }
                     if e.restartAt > launchedAt { restart() }
+                    if e.quiet != quiet { client.quiet(quiet) }  // the server restarted
                     for ev in e.events where Date().timeIntervalSince1970 - ev.ts < 600 {
                         respond(ev.text)
                         notify(ev.text)
@@ -256,6 +258,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func toggleQuiet() {
         quiet.toggle()
         UserDefaults.standard.set(quiet, forKey: "quiet")
+        client.quiet(quiet)
         if quiet { mouth.stop() }  // stop talking now, not after this sentence
         refreshMenu()
     }

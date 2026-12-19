@@ -32,9 +32,10 @@ public struct EventsResponse: Decodable, Sendable {
     public let events: [ServerEvent]
     public let hudListening: Bool
     public let restartAt: Double
+    public let quiet: Bool
 
     enum CodingKeys: String, CodingKey {
-        case events
+        case events, quiet
         case hudListening = "hud_listening"
         case restartAt = "restart_at"
     }
@@ -44,6 +45,7 @@ public struct EventsResponse: Decodable, Sendable {
         events = (try? c.decode([ServerEvent].self, forKey: .events)) ?? []
         hudListening = (try? c.decode(Bool.self, forKey: .hudListening)) ?? false
         restartAt = (try? c.decode(Double.self, forKey: .restartAt)) ?? 0
+        quiet = (try? c.decode(Bool.self, forKey: .quiet)) ?? false
     }
 }
 

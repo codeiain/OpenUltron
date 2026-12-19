@@ -242,6 +242,8 @@ export function UltronPage() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // Quiet mode (set from the Mac app's menu): answers appear as text, never spoken.
+  const quietRef = useRef(false);
   const [showSettings, setShowSettings] = useState(false);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() =>
@@ -847,6 +849,7 @@ export function UltronPage() {
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
         if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        if (quietRef.current) return; // quiet mode: the transcript shows it, nothing is said
         const audio =
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
@@ -997,8 +1000,8 @@ export function UltronPage() {
       const shown = cleanForSpeech(text, s.creator);
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
-      go('speaking');
-      for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
+      if (!quietRef.current) go('speaking');
+      for (const part of quietRef.current ? [] : shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
@@ -1024,6 +1027,7 @@ export function UltronPage() {
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
+          quietRef.current = !!d?.quiet;
           setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
           // "learn my voice" said to the desktop app: open the voice setup here
           const at = d?.voice_setup_at ?? 0;

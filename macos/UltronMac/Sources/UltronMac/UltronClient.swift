@@ -62,6 +62,15 @@ struct UltronClient {
         URLSession.shared.dataTask(with: post("v1/ultron/presence", json: body, timeout: 3)).resume()
     }
 
+    /// Quiet mode for everything that speaks (the HUD reads it from events).
+    func quiet(_ on: Bool) {
+        var req = URLRequest(url: base.appendingPathComponent("v1/ultron/quiet"))
+        req.url = URL(string: req.url!.absoluteString + "?on=\(on)")
+        req.httpMethod = "POST"
+        req.timeoutInterval = 3
+        URLSession.shared.dataTask(with: req).resume()
+    }
+
     func events() async throws -> EventsResponse {
         var c = URLComponents(
             url: base.appendingPathComponent("v1/ultron/events"), resolvingAgainstBaseURL: false)!

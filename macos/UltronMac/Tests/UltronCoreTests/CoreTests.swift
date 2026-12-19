@@ -39,14 +39,16 @@ final class SentenceTests: XCTestCase {
 
 final class APITests: XCTestCase {
     func testEventsDecode() throws {
-        let json = #"{"events":[{"text":"Call Mom","ts":1797700000.5}],"hud_listening":true,"restart_at":12.0,"look":"orb","pilot_on":false}"#
+        let json = #"{"events":[{"text":"Call Mom","ts":1797700000.5}],"hud_listening":true,"restart_at":12.0,"look":"orb","pilot_on":false,"quiet":true}"#
         let e = try JSONDecoder().decode(EventsResponse.self, from: Data(json.utf8))
         XCTAssertEqual(e.events.first?.text, "Call Mom")
         XCTAssertTrue(e.hudListening)
         XCTAssertEqual(e.restartAt, 12.0)
+        XCTAssertTrue(e.quiet)
         let empty = try JSONDecoder().decode(EventsResponse.self, from: Data("{}".utf8))
         XCTAssertTrue(empty.events.isEmpty)
         XCTAssertFalse(empty.hudListening)
+        XCTAssertFalse(empty.quiet)
     }
 
     func testReplyRequestEncodes() throws {
