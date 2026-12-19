@@ -240,6 +240,9 @@ GEMINI_API_KEY=your-key
 | `openrouter` | `OPENROUTER_API_KEY` | `nvidia/nemotron-3.5-lightning:free` |
 | `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
 | `custom` | `ULTRON_API_KEY`, plus `ULTRON_API_BASE=https://…/v1` | set `ULTRON_BRAIN_MODEL` |
+| `claude-code` | none: uses your local [Claude Code](https://claude.com/claude-code) sign-in | `haiku` |
+
+`claude-code` runs the `claude` command on this machine with its own tools, settings and plugins switched off, so it only thinks and Ultron's tools do the work. Run `claude` once and sign in first; it uses your own Claude plan, for personal use. Replies start a little slower than a direct API. `ULTRON_CLAUDE_BIN` points at another `claude` binary.
 
 `custom` covers any other OpenAI-compatible service (Groq, Mistral, Together, LM Studio and so on). `ULTRON_BRAIN_MODEL=<model>` picks another model from your provider. If the provider fails, Ultron falls back to your local Ollama model. One provider at a time: for automatic failover between several, use OmniRoute.
 

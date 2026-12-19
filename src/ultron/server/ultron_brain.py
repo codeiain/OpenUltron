@@ -30,6 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
+from ultron.server import claude_code
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ BRAIN_MODEL = os.environ.get("ULTRON_BRAIN_MODEL", CLOUD_MODEL)
 # Any OpenAI-compatible provider instead of OmniRoute: ULTRON_PROVIDER=gemini and its
 # key in ~/.openjarvis/cloud-keys.env (ULTRON_BRAIN_MODEL picks another model).
 # ponytail: one provider at a time; failover across providers is OmniRoute's job (#50).
+# ULTRON_PROVIDER=claude-code runs the local Claude Code CLI instead (claude_code.py).
 PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
     # Defaults checked 2026-12-16; models come and go, so ULTRON_BRAIN_MODEL overrides.
     "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-6-luna"),
@@ -74,9 +76,13 @@ PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
 }
 
 
+def _provider() -> str:
+    return os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+
+
 def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
+    name = _provider()
     if name not in PROVIDERS:
         key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -552,8 +558,53 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     return r.json()["choices"][0]["message"]
 
 
+def _claude_code_stream(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]], model: str
+):  # -> Generator[str, None, dict]
+    """ULTRON_PROVIDER=claude-code: the local Claude Code CLI, local model as backup."""
+    model = claude_code.DEFAULT_MODEL if model == CLOUD_MODEL else model
+    t, got = time.time(), False
+    try:
+        gen = claude_code.stream(messages, tools, model)
+        while True:
+            try:
+                delta = next(gen)
+            except StopIteration as stop:
+                msg = stop.value
+                break
+            if not got:
+                _BRAIN.update(
+                    t=t, model=f"claude-code/{model}", ms=int((time.time() - t) * 1000)
+                )
+                got = True
+            yield delta
+        return msg
+    except claude_code.ClaudeCodeError as exc:
+        if got:
+            raise
+        logger.warning(
+            "Claude Code failed (%s); using local %s without tools", exc, LOCAL_MODEL
+        )
+        msg = _local(messages)
+        if msg.get("content"):
+            yield msg["content"]
+        return msg
+
+
+def _drain(gen) -> dict[str, Any]:
+    while True:
+        try:
+            next(gen)
+        except StopIteration as stop:
+            return stop.value
+
+
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
+    if _provider() == claude_code.NAME:
+        return _drain(
+            _claude_code_stream(messages, _tools() if tools else [], CLOUD_MODEL)
+        )
     url, headers, model = _endpoint(CLOUD_MODEL)
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 700}
     if not headers:  # OmniRoute; providers differ on reasoning_effort, so only there
@@ -582,6 +633,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first."""
+    if _provider() == claude_code.NAME:
+        return (yield from _claude_code_stream(messages, _tools(own_browser), model))
     url, headers, model_id = _endpoint(model)
     body = {
         "model": model_id,

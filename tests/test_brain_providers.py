@@ -28,3 +28,71 @@ def test_custom_provider_uses_its_base(monkeypatch):
     monkeypatch.setenv("ULTRON_API_BASE", "https://llm.example/v1/")
     monkeypatch.setenv("ULTRON_API_KEY", "k")
     assert b._endpoint("m")[0] == "https://llm.example/v1/chat/completions"
+
+
+def _drain(gen):
+    out = []
+    try:
+        while True:
+            out.append(next(gen))
+    except StopIteration as stop:
+        return out, stop.value
+
+
+def test_claude_code_stream_routes_to_cli(monkeypatch):
+    from ultron.server import claude_code
+
+    seen = {}
+
+    def fake_stream(messages, tools, model):
+        seen.update(messages=messages, tools=tools, model=model)
+        yield "Hi "
+        yield "there."
+        return {"role": "assistant", "content": "Hi there.", "tool_calls": None}
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "Claude-Code")
+    monkeypatch.setattr(claude_code, "stream", fake_stream)
+    out, msg = _drain(
+        b._chat_stream([{"role": "user", "content": "hi"}], True, b.CLOUD_MODEL)
+    )
+    assert out == ["Hi ", "there."] and msg["content"] == "Hi there."
+    assert seen["model"] == claude_code.DEFAULT_MODEL
+    assert {t["function"]["name"] for t in seen["tools"]} == {
+        t["function"]["name"] for t in b._tools(True)
+    }
+    _drain(b._chat_stream([{"role": "user", "content": "hi"}], True, "sonnet"))
+    assert seen["model"] == "sonnet"  # ULTRON_BRAIN_MODEL wins
+
+
+def test_claude_code_failure_falls_back_to_local(monkeypatch):
+    from ultron.server import claude_code
+
+    def broken(messages, tools, model):
+        raise claude_code.ClaudeCodeError("signed out")
+        yield  # pragma: no cover
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "claude-code")
+    monkeypatch.setattr(claude_code, "stream", broken)
+    monkeypatch.setattr(
+        b, "_local", lambda m: {"role": "assistant", "content": "local"}
+    )
+    out, msg = _drain(b._chat_stream([{"role": "user", "content": "hi"}]))
+    assert out == ["local"] and msg["content"] == "local"
+    assert (
+        b._chat([{"role": "user", "content": "hi"}], tools=False)["content"] == "local"
+    )
+
+
+def test_claude_code_non_streamed_chat(monkeypatch):
+    from ultron.server import claude_code
+
+    def fake_stream(messages, tools, model):
+        assert tools == []
+        yield "Done."
+        return {"role": "assistant", "content": "Done.", "tool_calls": None}
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "claude-code")
+    monkeypatch.setattr(claude_code, "stream", fake_stream)
+    assert (
+        b._chat([{"role": "user", "content": "x"}], tools=False)["content"] == "Done."
+    )
