@@ -30,7 +30,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
-from ultron.server import claude_code
+from ultron.server import apple_chat, claude_code
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
@@ -1547,6 +1547,69 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
             yield item
 
 
+# ULTRON_CHAT_MODEL=apple: questions that obviously need a tool, live data or the
+# user's own things skip the on-device model and go straight to the main brain.
+_NEEDS_TOOLS = re.compile(
+    r"\b(e-?mails?|mail|inbox|calendar|meetings?|schedule|appointments?|remind\w*|"
+    r"lists?|to-?dos?|weather|temperature|forecast|rain\w*|news|headlines?|search\w*|"
+    r"look\s?up|google|prices?|cost|stocks?|latest|today|tonight|tomorrow|yesterday|"
+    r"current\w*|right now|scores?|won|win|match|open|close|launch|quit|play|pause|"
+    r"skip|volume|brightness|screen|remember|forget|recall|files?|folders?|"
+    r"clipboard|lock|restart|shut\s?down|timer|alarm|wake|brief(ing)?|morning)\b",
+    re.I,
+)
+
+
+# The on-device model gets sums wrong (17 x 23 = "401"): calculations go to Claude.
+_MATHS = re.compile(
+    r"\d\s*([x×*/+^%-]|times|plus|minus|divided|over|percent|squared|cubed)\s*\d?|"
+    r"\b(calculate|sum of|square root|how much is|convert)\b",
+    re.I,
+)
+
+
+def _chat_only(said: str) -> bool:
+    """True when nothing in `said` points at a tool, live data or a calculation."""
+    return not (_NEEDS_TOOLS.search(said or "") or _MATHS.search(said or ""))
+
+
+def _apple_answer(messages: list[dict[str, Any]], extra: str):
+    """Answer on Apple's on-device model. Returns True when it answered, False when the
+    main brain should (it handed off, or it isn't available)."""
+    system = (
+        " ".join(
+            m["content"]
+            for m in messages
+            if m.get("role") == "system" and isinstance(m.get("content"), str)
+        )
+        or "You are Ultron, the user's calm, precise and loyal personal AI assistant."
+    )
+    t, got = time.time(), False
+    try:
+        for delta in apple_chat.stream(system + extra, messages):
+            if not got:
+                _BRAIN.update(
+                    t=t, model="apple/on-device", ms=int((time.time() - t) * 1000)
+                )
+                got = True
+            yield delta
+        return True
+    except apple_chat.Handoff as said:
+        q = next(
+            (m.get("content") for m in reversed(messages) if m.get("role") == "user"),
+            "",
+        )
+        logger.warning(
+            "Apple's model handed off %r (it said %r)", str(q)[:80], str(said)[:40]
+        )
+    except Exception as exc:
+        if got:  # half spoken: don't start over with another brain
+            logger.warning("Apple's model stopped mid-answer: %s", exc)
+            return True
+        logger.warning("Apple's model unavailable (%s); using the main brain", exc)
+    return False
+
+
 def reply_events(conv: str, messages: list[dict[str, Any]]):
     """Like reply_stream, but also yields small status dicts for the HUD orb.
 
@@ -1641,6 +1704,16 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     except Exception:  # live data is a bonus; never block the answer
         logger.exception("ultron prefetch failed")
         live = None
+    useful = bool(live) and not re.search(r'Tool failed|"error"|:\n\[\]$', live)
+    if (
+        not useful  # a prefetch that failed or found nothing isn't live data
+        and apple_chat.enabled()
+        and _chat_only(last)
+        and not (desktop_control_enabled() and _PC_TASK.search(last))
+    ):
+        extra = f"{memory} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        if (yield from _apple_answer(messages, extra)):
+            return
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
         yield {"type": "effort", "level": "normal", "round": 0}
         logger.warning("ultron prefetch -> %s", live[:160].replace("\n", " "))
