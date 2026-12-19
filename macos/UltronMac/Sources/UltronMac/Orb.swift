@@ -27,6 +27,7 @@ final class Orb {
     func show() { panel.orderFrontRegardless() }
     func hide() { panel.orderOut(nil) }
     var visible: Bool { panel.isVisible }
+    var frame: NSRect? { visible ? panel.frame : nil }
 
     private static func savedOrigin(_ size: NSSize) -> NSPoint {
         let d = UserDefaults.standard

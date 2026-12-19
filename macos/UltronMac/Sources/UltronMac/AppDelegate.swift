@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let mouth = Mouth()
     private let ears = Ears()
     private let hud = HUDWindow()
+    private let bubble = Bubble()
     private var orb: Orb!
     private var statusItem: NSStatusItem!
     private var client: UltronClient!
@@ -16,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchedAt = Date().timeIntervalSince1970
     private var eventsTask: Task<Void, Never>?
     private var muted = UserDefaults.standard.bool(forKey: "muted")
+    /// Quiet mode: answers as text beside the orb, never spoken.
+    private var quiet = UserDefaults.standard.bool(forKey: "quiet")
     private var hudListening = false
 
     private var state: UltronState = .starting {
@@ -46,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         client = UltronClient(base: services.api)
         orb = Orb(onClick: { [weak self] in self?.openHUD() })
+        bubble.anchor = { [weak self] in self?.orb.frame }
         if !UserDefaults.standard.bool(forKey: "orbHidden") { orb.show() }
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         refreshMenu()
@@ -74,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ears.onWakeOnly = { [weak self] in
             guard let self else { return }
             self.ears.expectQuestion = true
-            self.mouth.say("Yes, sir?")
+            self.respond("Yes, sir?")
         }
         ears.onQuestion = { [weak self] q in self?.ask(q) }
         ears.onError = { [weak self] why in self?.state = .error(why) }
@@ -101,8 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 ears.hold("starting", false)
             }
-            mouth.say("Ultron online.")
+            respond("Ultron online.")
         }
+    }
+
+    /// One whole line from Ultron: spoken, or shown in the bubble in quiet mode.
+    private func respond(_ text: String) {
+        if quiet { bubble.say(text) } else { mouth.say(text) }
     }
 
     /// Back to resting: idle, or muted.
@@ -116,19 +125,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ears.hold("thinking", true)
         history.append(Message(role: "user", content: question))
         let messages = Persona.messages(history: history)
+        let quiet = quiet
+        if quiet { bubble.begin() }
         Task {
             var splitter = SentenceSplitter()
             var full = ""
             do {
                 for try await chunk in client.reply(messages) {
                     full += chunk
-                    splitter.push(chunk).forEach(mouth.say)
+                    if quiet { bubble.append(chunk) } else { splitter.push(chunk).forEach(mouth.say) }
                 }
-                if let rest = splitter.flush() { mouth.say(rest) }
+                if !quiet, let rest = splitter.flush() { mouth.say(rest) }
             } catch {
-                full = full.isEmpty ? "Sorry sir, I can't reach my brain right now." : full
-                mouth.say(splitter.flush() ?? full)
+                let sorry = "Sorry sir, I can't reach my brain right now."
+                if quiet {
+                    if full.isEmpty { bubble.append(sorry) }
+                } else {
+                    mouth.say(splitter.flush() ?? (full.isEmpty ? sorry : full))
+                }
+                full = full.isEmpty ? sorry : full
             }
+            if quiet { bubble.finish() }
             history.append(Message(role: "assistant", content: full.trimmingCharacters(in: .whitespaces)))
             ears.hold("thinking", false)
             if !mouth.speaking { settle() }
@@ -146,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     if e.restartAt > launchedAt { restart() }
                     for ev in e.events where Date().timeIntervalSince1970 - ev.ts < 600 {
-                        mouth.say(ev.text)
+                        respond(ev.text)
                         notify(ev.text)
                     }
                 }
@@ -199,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Open HUD", #selector(openHUD), key: "h"))
         menu.addItem(item("Show orb", #selector(toggleOrb), on: orb?.visible ?? true))
         menu.addItem(item("Mute mic", #selector(toggleMute), on: muted))
+        menu.addItem(item("Quiet mode (text answers)", #selector(toggleQuiet), on: quiet))
         menu.addItem(item("Start at login", #selector(toggleLogin),
                           on: SMAppService.mainApp.status == .enabled))
         menu.addItem(.separator())
@@ -227,6 +245,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(muted, forKey: "muted")
         ears.hold("muted", muted)
         settle()
+        refreshMenu()
+    }
+
+    @objc private func toggleQuiet() {
+        quiet.toggle()
+        UserDefaults.standard.set(quiet, forKey: "quiet")
+        if quiet { mouth.stop() }  // stop talking now, not after this sentence
         refreshMenu()
     }
 
