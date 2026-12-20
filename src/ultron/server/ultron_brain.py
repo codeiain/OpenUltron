@@ -1037,6 +1037,27 @@ def _recent_steps(window_s: float = 600) -> str:
     )
 
 
+def _brain_note(on_device: bool = False) -> str:
+    """What Ultron actually runs on, so it answers questions about its setup truly.
+    `on_device`: this answer comes from Apple's on-device model."""
+    name = _provider()
+    if name == claude_code.NAME:
+        main = "Claude (by Anthropic), through Claude Code on this Mac"
+    elif name in PROVIDERS:
+        main = f"the {name} AI service"
+    else:
+        main = "free cloud models through OmniRoute"
+    if on_device:
+        return (
+            " Your setup (say this plainly if asked): this answer comes from Apple's "
+            f"on-device model on this Mac; harder questions and tools use {main}."
+        )
+    note = f" Your brain (say this plainly if asked about your setup): {main}."
+    if apple_chat.enabled():
+        note += " Simple chat may be answered by Apple's on-device model instead."
+    return note
+
+
 def _self_awareness() -> str:
     """Ultron's own background work, so it reports facts and never guesses progress."""
     from ultron.server import self_dev
@@ -1672,7 +1693,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
+        "content": f"{_guard_prompt()}{memory}{_brain_note()}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
     }
     said_before = [
         m["content"]
@@ -1716,7 +1737,8 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         and _chat_only(last)
         and not (desktop_control_enabled() and _PC_TASK.search(last))
     ):
-        extra = f"{memory} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        now = f"{datetime.now():%A %d %B %Y, %I:%M %p}"
+        extra = f"{memory}{_brain_note(on_device=True)} Current local time: {now}."
         if (yield from _apple_answer(messages, extra)):
             return
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):

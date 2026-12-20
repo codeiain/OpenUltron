@@ -149,7 +149,7 @@ function systemPrompt(s: Settings): string {
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
     'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
     // Without this it gave that line to every question about OmniRoute, models or speed.
-    'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
+    'Questions about your setup are not that question: answer them plainly from the note about your brain, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
     `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +

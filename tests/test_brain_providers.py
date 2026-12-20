@@ -126,3 +126,17 @@ def test_garbled_text_call_is_dropped():
     calls = b._text_tool_calls(content)
     titles = [json.loads(c["function"]["arguments"])["title"] for c in calls]
     assert titles == ["Ultron test note"]
+
+
+def test_brain_note_tells_the_truth(monkeypatch):
+    """Asked about its setup, Ultron said 'free cloud models through OmniRoute'
+    while running on Claude Code: it's told its real setup now."""
+    from ultron.server import apple_chat
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "claude-code")
+    monkeypatch.setattr(apple_chat, "enabled", lambda: True)
+    note = b._brain_note()
+    assert "Claude Code" in note and "Apple" in note and "OmniRoute" not in note
+    monkeypatch.setattr(apple_chat, "enabled", lambda: False)
+    monkeypatch.setenv("ULTRON_PROVIDER", "")
+    assert "OmniRoute" in b._brain_note() and "Apple" not in b._brain_note()
