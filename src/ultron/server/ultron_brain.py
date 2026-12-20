@@ -1126,6 +1126,15 @@ def _self_dev_go(m: re.Match[str]) -> tuple[str, dict[str, Any]] | None:
     return ("self_dev", {"action": "go"}) if self_dev.waiting() else None
 
 
+def _self_dev_stop(m: re.Match[str]) -> tuple[str, dict[str, Any]] | None:
+    from ultron.server import self_dev
+
+    busy = ("planning", "awaiting_go", "coding", "reviewing", "checking")
+    return (
+        ("self_dev", {"action": "stop"}) if self_dev._job.get("state") in busy else None
+    )
+
+
 _VOICE_SETUP = {"at": 0.0}  # the Ultron window opens its voice setup when this moves
 
 
@@ -1266,11 +1275,23 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
     ),
     (
         re.compile(
-            # not "do it"/"go ahead": those answer other questions while a plan waits
-            r"(yes,? )?(go|build it|start coding)( please)?",
+            # "go", "ok go a head", "yes, go ahead please", "go for it", "start
+            # building" (an email draft's yes is handled before this). Not "do it".
+            r"\W*((ok(ay)?|yes|yeah|yep|right|alright|sure|then)[,.!]?\s+)*"
+            r"(go(\s+a\s*head)?|go for it|build it|start (coding|building))"
+            r"(\s+(please|now|then))?\W*",
             re.I,
         ),
         _self_dev_go,  # only while a self-dev plan waits for the go
+    ),
+    (
+        re.compile(
+            r"\W*((ok(ay)?|yes|right)[,.!]?\s+)?(stop|cancel)"
+            r"(\s+(it|that|this|the\s+(plan|job|build|change|self.?dev)))?"
+            r"(\s+please)?\W*",
+            re.I,
+        ),
+        _self_dev_stop,  # only while a self-dev job is waiting or running
     ),
     (
         re.compile(
@@ -1653,12 +1674,25 @@ _ASKS_SETUP = re.compile(
 )
 
 
+# Short commands and confirmations ("go ahead", "stop", "yes") act on something:
+# Apple's model can't act, and once answered "Stopped, sir." to "ok go a head".
+_SHORT_COMMAND = re.compile(
+    r"\W*((ok(ay)?|yes|yeah|yep|right|sure|no|nope)[,.!]?\s*)*"
+    r"(go(\s+a\s*head)?|go for it|stop( it)?|cancel( it)?|do it|yes|yeah|yep|no|nope)?"
+    r"(\s+please)?\W*",
+    re.I,
+)
+
+
 def _chat_only(said: str) -> bool:
     """True when nothing in `said` points at a tool, live data, a calculation or a
     follow-up on something earlier."""
     said = said or ""
     return not (
-        _NEEDS_TOOLS.search(said) or _MATHS.search(said) or _FOLLOW_UP.match(said)
+        _NEEDS_TOOLS.search(said)
+        or _MATHS.search(said)
+        or _FOLLOW_UP.match(said)
+        or _SHORT_COMMAND.fullmatch(said)
     )
 
 

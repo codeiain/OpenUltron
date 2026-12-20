@@ -1,3 +1,5 @@
+import pytest
+
 from ultron.server import self_dev
 
 
@@ -56,8 +58,10 @@ def test_voice_phrases_reach_self_dev_and_restart():
     self_dev._job.update(state="awaiting_go")
     assert _route("go") == ("self_dev", {"action": "go"})
     assert _route("yes, build it") == ("self_dev", {"action": "go"})
-    # answers to other questions never start coding while a plan waits
-    assert _route("Yes, do it.") is None and _route("go ahead") is None
+    # "go ahead" starts it too (a pending email or PC confirmation is answered
+    # before this, so it can't be taken for that); a bare "do it" still doesn't
+    assert _route("go ahead") == ("self_dev", {"action": "go"})
+    assert _route("Yes, do it.") is None
     self_dev._job.clear()
     before = ultron_brain._RESTART["at"]
     assert "Restarting" in _route("restart yourself")
@@ -333,3 +337,54 @@ def test_status_reads_the_waiting_plan(monkeypatch):
     out = sd.run("self_dev", {"action": "status"}, "show me the plan")
     assert "1. Reuse the phone link." in out and "go" in out.lower()
     assert "Reuse the phone link" not in sd.activity()
+
+
+def _routed(said):
+    from ultron.server import ultron_brain as b
+
+    for p, f in b._INSTANT:
+        m = p.fullmatch(said)
+        if m:
+            return f(m)
+    return None
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "go",
+        "ok go a head",
+        "go ahead",
+        "Yes, go ahead please",
+        "okay go for it",
+        "start building",
+    ],
+)
+def test_go_ahead_reaches_a_waiting_plan(monkeypatch, said):
+    """ "ok go a head" went to Apple's model, which made up "Stopped, sir."."""
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setattr(sd, "_job", {"state": "awaiting_go", "plan": "1."})
+    assert _routed(said) == ("self_dev", {"action": "go"})
+    monkeypatch.setattr(sd, "_job", {})
+    assert _routed(said) is None  # nothing waiting: not a self-dev command
+
+
+@pytest.mark.parametrize(
+    "said", ["stop", "ok stop it", "cancel the plan", "stop the build please"]
+)
+def test_stop_reaches_a_running_or_waiting_job(monkeypatch, said):
+    from ultron.server import self_dev as sd
+
+    for state in ("awaiting_go", "coding"):
+        monkeypatch.setattr(sd, "_job", {"state": state})
+        assert _routed(said) == ("self_dev", {"action": "stop"})
+    monkeypatch.setattr(sd, "_job", {"state": "done"})
+    assert _routed(said) is None
+
+
+@pytest.mark.parametrize("said", ["ok go a head", "stop", "yes", "cancel it", "go"])
+def test_short_commands_never_go_to_apple(said):
+    from ultron.server import ultron_brain as b
+
+    assert not b._chat_only(said)
