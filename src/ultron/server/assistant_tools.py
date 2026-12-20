@@ -123,8 +123,8 @@ TOOLS = [
             ),
             _fn(
                 "find_notes",
-                "Find the user's Apple Notes by words in the title (or text); with "
-                "'folder' and no words, list that folder's notes.",
+                "Find the user's Apple Notes by words in the title (or text). With no "
+                "words, lists their most recently edited notes (in 'folder', if given).",
                 {"query": _S, "folder": _S},
             ),
             _fn(

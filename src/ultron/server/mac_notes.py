@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import html
 import subprocess
+import time
+from datetime import datetime
 from typing import Any
 
 from ultron.server.mac_apps import MacAppError
@@ -52,6 +54,35 @@ _FIND = (
             set end of out to nm & US & fo & US & md
         end repeat
     end tell
+    set AppleScript's text item delimiters to RS
+    return out as text
+end run
+"""
+)
+
+# No words: every note (or a folder's), names and ages in two bulk reads; the newest
+# are picked in Python. AppleScript's `contains ""` matches nothing, so the search
+# script can't do this. The age in seconds avoids locale date formats.
+_RECENT = (
+    _HEAD
+    + """
+    set f to item 1 of argv
+    set now to current date
+    tell application "Notes"
+        if f is "" then
+            set nms to name of notes
+            set mds to modification date of notes
+        else
+            set fo to first folder whose name is f
+            set nms to name of notes of fo
+            set mds to modification date of notes of fo
+        end if
+    end tell
+    set out to {}
+    repeat with i from 1 to count of nms
+        set age to ((item i of mds) - now) as integer
+        set end of out to (item i of nms) & US & (age as text)
+    end repeat
     set AppleScript's text item delimiters to RS
     return out as text
 end run
@@ -151,9 +182,34 @@ def _html(text: str) -> str:
     return html.escape(text.strip()).replace("\n", "<br>")
 
 
+def _recent(folder: str) -> list[dict[str, str]]:
+    now = time.time()
+    found = []
+    for row in _run(_RECENT, folder).split(RS):
+        name, _, age = row.partition(US)
+        if not name:
+            continue
+        try:
+            at: float | None = now + int(age)
+        except ValueError:
+            at = None
+        found.append((at is not None, at or 0.0, name))
+    found.sort(reverse=True)  # dated and newest first
+    return [
+        {
+            "title": name,
+            "folder": folder,
+            "modified": datetime.fromtimestamp(at).strftime("%a %d %b") if ok else "",
+        }
+        for ok, at, name in found[:15]
+    ]
+
+
 def find_notes(query: str, folder: str | None = None) -> list[dict[str, str]]:
-    """Notes whose title (else body) contains `query`; with a folder, that folder's
-    notes (an empty query lists them all). At most 15."""
+    """Notes whose title (else body) contains `query`, at most 15; with no words,
+    the most recently edited notes (in `folder`, if given)."""
+    if not query.strip():
+        return _recent((folder or "").strip())
     out = _run(_FIND, query.strip(), (folder or "").strip())
     rows = [r.split(US) for r in out.split(RS) if r]
     return [
