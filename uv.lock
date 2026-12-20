@@ -4824,6 +4824,8 @@ learning-gepa = [
 ]
 macos = [
     { name = "pyobjc-framework-eventkit", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-naturallanguage", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin'" },
 ]
 media = [
     { name = "openai" },
@@ -4997,6 +4999,8 @@ requires-dist = [
     { name = "pynvml", marker = "extra == 'energy-all'", specifier = ">=12.0" },
     { name = "pynvml", marker = "extra == 'gpu-metrics'", specifier = ">=12.0" },
     { name = "pyobjc-framework-eventkit", marker = "sys_platform == 'darwin' and extra == 'macos'", specifier = ">=10" },
+    { name = "pyobjc-framework-naturallanguage", marker = "sys_platform == 'darwin' and extra == 'macos'", specifier = ">=10" },
+    { name = "pyobjc-framework-quartz", marker = "sys_platform == 'darwin' and extra == 'macos'", specifier = ">=10" },
     { name = "pystray", marker = "extra == 'ultron-desktop'", specifier = ">=0.19" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.24" },
@@ -6495,6 +6499,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/7f/f9/e783d5e1586aaf4c89941170a55a0225c80fb83251534ddd4688079f9add/pyobjc_framework_eventkit-13.1.tar.gz", hash = "sha256:7d4f726e2db8bc992dc2990176fb16d23a48a94a479cd95db17a791b641026ea", size = 33578, upload-time = "2026-11-24T20:25:28.844Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/94/fd94c937503e21061a9c2f74ddb5543335b49916ff2d9d3bce0f09effa55/pyobjc_framework_eventkit-13.1-py2.py3-none-any.whl", hash = "sha256:79faf103e40b7ad5b503fe6c488e1c3c5a07dccf5a5ac24877182b7266754d55", size = 6925, upload-time = "2026-11-24T20:17:27.296Z" },
+]
+
+[[package]]
+name = "pyobjc-framework-naturallanguage"
+version = "13.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyobjc-core" },
+    { name = "pyobjc-framework-cocoa" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/10/16/f2161fd2fa6338b189d31935d9fe8a8b9d413f3a91c92c07a3c48db75a79/pyobjc_framework_naturallanguage-13.1.tar.gz", hash = "sha256:358f3bb6c711d92680feccb68f8a1088f398d77be9678eb856a4b20c782723c6", size = 26733, upload-time = "2026-11-24T20:26:08.091Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/7e/c9/0fd4fa0feaa5e92b85c85f88c7bf3be0894c212985c8d5c1f5829f7f1db0/pyobjc_framework_naturallanguage-13.1-py2.py3-none-any.whl", hash = "sha256:cfe61ec01ff5df0448b2780ae2db1eed93b9ed622e8c316be8b9f8e3a7aff9df", size = 5410, upload-time = "2026-11-24T20:20:52.498Z" },
 ]
 
 [[package]]

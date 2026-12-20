@@ -249,3 +249,45 @@ def make_note(title: str, text: str, folder: str | None = None) -> str:
 def add_to_note(title: str, text: str) -> str:
     name = _run(_ADD, title.strip(), f"<div>{_html(text)}</div>")
     return f"Added to {name}." if name else f"No note called {title!r}."
+
+
+# Every note's id, title, age (seconds) and text, in four bulk reads: for the
+# second brain's background sync.
+_ALL = (
+    _HEAD
+    + """
+    set now to current date
+    tell application "Notes"
+        set ids to id of notes
+        set nms to name of notes
+        set mds to modification date of notes
+        set txs to plaintext of notes
+    end tell
+    set out to {}
+    repeat with i from 1 to count of ids
+        set age to ((item i of mds) - now) as integer
+        set end of out to (item i of ids) & US & (item i of nms) & US ¬
+            & (age as text) & US & (item i of txs)
+    end repeat
+    set AppleScript's text item delimiters to RS
+    return out as text
+end run
+"""
+)
+
+
+def all_notes() -> list[dict[str, Any]]:
+    """Every note: id, title, modified (datetime) and plain text."""
+    now = time.time()
+    notes = []
+    for row in _run(_ALL).split(RS):
+        parts = row.split(US, 3)
+        if len(parts) != 4:
+            continue
+        nid, title, age, text = parts
+        try:
+            modified = datetime.fromtimestamp(now + int(age))
+        except ValueError:
+            modified = datetime.now()
+        notes.append({"id": nid, "title": title, "modified": modified, "text": text})
+    return notes

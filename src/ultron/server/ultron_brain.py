@@ -1591,7 +1591,9 @@ _NEEDS_TOOLS = re.compile(
     r"look\s?up|google|prices?|cost|stocks?|latest|today|tonight|tomorrow|yesterday|"
     r"current\w*|right now|scores?|won|win|match|open|close|launch|quit|play|pause|"
     r"skip|volume|brightness|screen|remember|forget|recall|files?|folders?|"
-    r"clipboard|lock|restart|shut\s?down|timer|alarm|wake|brief(ing)?|morning)\b",
+    r"clipboard|lock|restart|shut\s?down|timer|alarm|wake|brief(ing)?|morning|"
+    # the second brain: what the user said, saved or was told before
+    r"notes?|did i|i said|i told|you (told|said)|saved|second brain|brain|find)\b",
     re.I,
 )
 

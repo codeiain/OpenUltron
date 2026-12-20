@@ -101,6 +101,21 @@ TOOLS = [
         ["text"],
     ),
     _fn("list_reminders", "List upcoming reminders."),
+    _fn(
+        "search_brain",
+        "Search the user's second brain: their notes, past conversations with "
+        "Ultron, things they asked you to remember, web pages they saved and their "
+        "documents. Use it for 'what did I say/decide/save about...' and to find "
+        "anything they kept. Results say where each came from.",
+        {"query": _S},
+        ["query"],
+    ),
+    _fn(
+        "save_page",
+        "Save a public web page (its text) to the user's second brain.",
+        {"url": _S},
+        ["url"],
+    ),
     *(
         [
             _fn(
@@ -434,6 +449,9 @@ def _warm_vision() -> None:
 
 def start() -> None:
     threading.Thread(target=_scheduler, name="ultron-scheduler", daemon=True).start()
+    from ultron.server import second_brain
+
+    second_brain.start()  # keeps the second brain in sync in the background
     threading.Thread(
         target=_warm_vision, name="ultron-warm-vision", daemon=True
     ).start()
@@ -797,6 +815,21 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if not mac_apps.enabled():
             return "Reminders lists are only on a Mac."
         return mac_apps.complete_reminder(str(args.get("text", "")))
+
+    if name == "search_brain":
+        from ultron.server import second_brain
+
+        return _untrusted(
+            "the user's second brain (their notes, chats, saved pages and documents)",
+            second_brain.search(str(args.get("query", ""))[:300]),
+        )
+
+    if name == "save_page":
+        if not _asked(said, r"\b(save|keep|bookmark|store|remember|add)\b"):
+            return "Only save pages the user asked to save."
+        from ultron.server import second_brain
+
+        return second_brain.save_page(str(args.get("url", "")))
 
     if name in ("find_notes", "read_note", "open_note", "make_note", "add_to_note"):
         return _notes(name, args, said)
