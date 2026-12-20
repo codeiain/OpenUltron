@@ -4,6 +4,13 @@ import pytest
 
 from ultron.server import ultron_brain, vision_mode
 
+
+@pytest.fixture(autouse=True)
+def _no_real_apple_model(monkeypatch):
+    """Tests never reach Apple's real on-device model (it needs this Mac)."""
+    monkeypatch.setenv("ULTRON_VISION_APPLE", "0")
+
+
 JPEG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0fake").decode()
 
 
@@ -126,3 +133,52 @@ def test_every_free_openrouter_vision_model_is_a_backup():
         "google/gemma-4-31b-it:free",
         "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
     } <= routed
+
+
+# -- Apple's on-device model looks first (macOS) ---------------------------------------
+
+import base64 as _b64  # noqa: E402
+
+_JPEG_URL = "data:image/jpeg;base64," + _b64.b64encode(b"\xff\xd8fakejpeg").decode()
+
+
+@pytest.fixture
+def no_cloud(monkeypatch):
+    from ultron.server import cloud_router, vision_mode
+
+    calls = []
+
+    def post(url, **kw):
+        calls.append(url)
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(vision_mode.httpx, "post", post)
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: {"OPENROUTER_API_KEY": "k"})
+    vision_mode._DOWN.clear()
+    return calls
+
+
+def test_apple_looks_first(monkeypatch, no_cloud):
+    from ultron.server import vision_mode
+
+    monkeypatch.setattr(vision_mode, "_apple_look", lambda b64, text: "A red oval.")
+    assert vision_mode.look(_JPEG_URL, "what is this?") == "A red oval."
+    assert no_cloud == []  # the photo never left the Mac
+
+
+def test_cloud_when_apple_fails(monkeypatch, no_cloud):
+    from ultron.server import vision_mode
+
+    def broken(b64, text):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(vision_mode, "_apple_look", broken)
+    assert vision_mode.look(_JPEG_URL, "what is this?") == ""  # all fail: no crash
+    assert any("openrouter" in u for u in no_cloud)
+
+
+def test_pointing_never_uses_apple(monkeypatch, no_cloud):
+    from ultron.server import vision_mode
+
+    monkeypatch.setattr(vision_mode, "_apple_look", lambda *a: pytest.fail("Apple"))
+    vision_mode.look(_JPEG_URL, "click it", prompt="point", local=False)

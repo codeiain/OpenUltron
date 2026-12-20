@@ -9,11 +9,16 @@ coaching (live makeup or exercise feedback) needs it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import os
 import re
+import sys
+import tempfile
+import threading
 import time
+from pathlib import Path
 
 import httpx
 
@@ -79,6 +84,45 @@ def jpeg_b64(data_url: str) -> str:
 
 
 _DOWN: dict[str, float] = {}  # model -> when it last failed
+
+
+def _apple_look(b64: str, text: str) -> str:
+    """Apple's on-device model (macOS 26+, Apple Intelligence) looks at the photo:
+    free, private, offline. Raises when it isn't available or fails."""
+    if sys.platform != "darwin" or os.environ.get("ULTRON_VISION_APPLE") == "0":
+        raise RuntimeError("not a Mac")
+    import apple_fm_sdk as fm  # the 'afm' extra
+
+    result: dict[str, object] = {}
+
+    def run() -> None:
+        with tempfile.TemporaryDirectory() as tmp:  # gone once it has looked
+            img = Path(tmp) / "view.jpg"
+            img.write_bytes(base64.b64decode(b64))
+
+            async def go() -> str:
+                model = fm.SystemLanguageModel()
+                ok, why = model.is_available()
+                if not ok:
+                    raise RuntimeError(f"Apple's model isn't available: {why}")
+                session = fm.LanguageModelSession(model=model)
+                return str(await session.respond([text, fm.ImageAttachment(img)]))
+
+            try:
+                result["out"] = asyncio.run(go())
+            except BaseException as exc:  # noqa: BLE001 -- handed back below
+                result["err"] = exc
+
+    worker = threading.Thread(target=run, daemon=True, name="apple-vision")
+    worker.start()
+    worker.join(30)
+    if worker.is_alive():
+        raise RuntimeError("Apple's model took too long to look")
+    if "err" in result:
+        raise result["err"]  # type: ignore[misc]
+    return str(result.get("out", "")).strip()
+
+
 DOWN_FOR = (
     120  # seconds a failed model is skipped, so each look isn't another 15 s wait
 )
@@ -87,13 +131,23 @@ DOWN_FOR = (
 def look(
     image: str, question: str, prompt: str = "", local: bool = True, prefer: str = ""
 ) -> str:
-    """What the camera shows, answering the question. Cloud first, then local.
+    """What the camera shows, answering the question. On a Mac, Apple's on-device
+    model first (private, free); then the cloud models; then the local model.
     *prompt* replaces the webcam prompt (desktop pointing); *local* = False skips
-    the small local model, which can't point; *prefer* tries that model first."""
+    the small on-device and local models, which can't point; *prefer* tries that
+    model first. Returns "" when nothing could look."""
     from ultron.server.cloud_router import _load_keys
 
     b64 = jpeg_b64(image)
     text = prompt or PROMPT.format(q=question.strip()[:400] or "What do you see?")
+    if local:
+        try:
+            out = _apple_look(b64, text)
+            if out:
+                return out
+        except Exception as exc:  # the cloud models take over
+            if sys.platform == "darwin":
+                logger.warning("Apple vision failed: %s", str(exc)[:120])
     keys = _load_keys()
     for base, key_name, model in sorted(CLOUD, key=lambda c: prefer not in c[2]):
         key = keys.get(key_name) or os.environ.get(key_name)
@@ -135,19 +189,23 @@ def look(
         return ""
     from ultron.server.assistant_tools import LOCAL_URL, VISION_KEEP, VISION_MODEL
 
-    r = httpx.post(
-        f"{LOCAL_URL}/api/chat",
-        timeout=180,
-        json={
-            "model": VISION_MODEL,
-            "stream": False,
-            "think": False,
-            "keep_alive": VISION_KEEP,
-            "messages": [{"role": "user", "content": text, "images": [b64]}],
-        },
-    )
-    r.raise_for_status()
-    return (r.json().get("message", {}).get("content") or "").strip()
+    try:  # last resort; Ollama may well be off
+        r = httpx.post(
+            f"{LOCAL_URL}/api/chat",
+            timeout=180,
+            json={
+                "model": VISION_MODEL,
+                "stream": False,
+                "think": False,
+                "keep_alive": VISION_KEEP,
+                "messages": [{"role": "user", "content": text, "images": [b64]}],
+            },
+        )
+        r.raise_for_status()
+        return (r.json().get("message", {}).get("content") or "").strip()
+    except Exception as exc:
+        logger.warning("Local vision failed: %s", type(exc).__name__)
+        return ""
 
 
 # PC commands are about the screen, not the camera: skip the look and its seconds.
