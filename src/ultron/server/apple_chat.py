@@ -73,8 +73,18 @@ def _text(content: Any) -> str:
     return ""
 
 
+# The HUD's and Mac app's example opening exchange: the small model copied it into
+# unrelated answers ("I'm Ultron... You created me.").
+_EXAMPLE_Q = "Who are you, and are you made by NVIDIA?"
+
+
 def _prompt(turns: list[dict[str, Any]]) -> str:
-    talk = [m for m in turns if m.get("role") in ("user", "assistant")][-_TURNS:]
+    talk = [m for m in turns if m.get("role") in ("user", "assistant")]
+    for i, m in enumerate(talk):
+        if m.get("role") == "user" and _text(m.get("content")).strip() == _EXAMPLE_Q:
+            talk = talk[:i] + talk[i + 2 :]  # the question and its scripted answer
+            break
+    talk = talk[-_TURNS:]
     lines = [
         ("User: " if m["role"] == "user" else "You: ")
         + _text(m.get("content")).strip()[:600]

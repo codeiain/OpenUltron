@@ -314,3 +314,22 @@ def test_login_mode_models(monkeypatch):
     assert sd._model("coder") == "sonnet"
     monkeypatch.setenv("ULTRON_DEV_PLANNER", "sonnet")  # still overridable
     assert sd._model("planner") == "sonnet"
+
+
+def test_status_reads_the_waiting_plan(monkeypatch):
+    """ "Show me" got "I can't show you more than that": a waiting job's status now
+    includes its plan (only there, not in every prompt)."""
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setattr(
+        sd,
+        "_job",
+        {
+            "request": "Build an iPhone app",
+            "state": "awaiting_go",
+            "plan": "1. Reuse the phone link.",
+        },
+    )
+    out = sd.run("self_dev", {"action": "status"}, "show me the plan")
+    assert "1. Reuse the phone link." in out and "go" in out.lower()
+    assert "Reuse the phone link" not in sd.activity()

@@ -1621,7 +1621,9 @@ _NEEDS_TOOLS = re.compile(
     r"skip|volume|brightness|screen|remember|forget|recall|files?|folders?|"
     r"clipboard|lock|restart|shut\s?down|timer|alarm|wake|brief(ing)?|morning|"
     # the second brain: what the user said, saved or was told before
-    r"notes?|did i|i said|i told|you (told|said)|saved|second brain|brain|find)\b",
+    r"notes?|did i|i said|i told|you (told|said)|saved|second brain|brain|find|"
+    # Ultron's own work: only Claude can check it ("show me" isn't small talk)
+    r"working on|status|progress|plans?|doing)\b",
     re.I,
 )
 
@@ -1634,9 +1636,30 @@ _MATHS = re.compile(
 )
 
 
+# A short follow-up that points back at something ("show me", "do it", "open that")
+# needs the conversation and the tools, not small talk.
+_FOLLOW_UP = re.compile(r"^\W*(\w+\W+){0,3}(it|that|this|those|them|me)\W*$", re.I)
+# Only these questions get Ultron's creator or setup notes on Apple's model: given
+# every time, the small model recited them in unrelated answers.
+_ASKS_WHO = re.compile(
+    r"\b(who (made|created|built|are) you|your (creator|maker)|who am i|"
+    r"know (who|me))\b",
+    re.I,
+)
+_ASKS_SETUP = re.compile(
+    r"\b(what (ai|model|llm)|run(ning)? on|your (setup|brain|model)|which (ai|model)|"
+    r"are you (claude|apple|siri|gpt))\b",
+    re.I,
+)
+
+
 def _chat_only(said: str) -> bool:
-    """True when nothing in `said` points at a tool, live data or a calculation."""
-    return not (_NEEDS_TOOLS.search(said or "") or _MATHS.search(said or ""))
+    """True when nothing in `said` points at a tool, live data, a calculation or a
+    follow-up on something earlier."""
+    said = said or ""
+    return not (
+        _NEEDS_TOOLS.search(said) or _MATHS.search(said) or _FOLLOW_UP.match(said)
+    )
 
 
 # Tool steps whose answer must come from the model that is driving them.
@@ -1814,7 +1837,12 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         and not (desktop_control_enabled() and _PC_TASK.search(last))
     ):
         now = f"{datetime.now():%A %d %B %Y, %I:%M %p}"
-        extra = f"{_CREATOR}{memory}{_brain_note(on_device=True)} Current local time: {now}."
+        extra = (
+            (_CREATOR if _ASKS_WHO.search(last) else "")
+            + memory
+            + (_brain_note(on_device=True) if _ASKS_SETUP.search(last) else "")
+            + f" Current local time: {now}."
+        )
         if (yield from _apple_answer(messages, extra)):
             return
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):

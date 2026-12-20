@@ -737,7 +737,11 @@ def run(name: str, args: dict[str, Any], said: str) -> str:
     if action == "report" and REPORT.exists():
         open_path(REPORT)  # our own report file, in the default text viewer
         return test_line() or "Opened my last self-test report."
-    return activity() or "Nothing is running right now."
+    out = activity() or "Nothing is running right now."
+    if _job.get("state") == "awaiting_go" and _job.get("plan"):
+        # The plan only here, not in activity(): that goes into every prompt.
+        out += f" The plan: {_job['plan'][:1200]} Say go to build it, or stop."
+    return out
 
 
 _load()

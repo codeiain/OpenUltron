@@ -309,3 +309,68 @@ def test_after_tool_prompt_has_no_creator_line(brain, monkeypatch):
     assert _text(out) == "Six degrees, sir."
     assert "created" not in seen["system"].lower()
     assert "own words" in apple_chat.FINISH_RULES
+
+
+# -- status questions, follow-ups, and saying only what was asked ----------------------
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "what are you working on",
+        "show me",
+        "do it",
+        "open that",
+        "what's the status",
+        "read me the plan",
+    ],
+)
+def test_status_and_follow_ups_go_to_claude(said):
+    """Apple answered "show me" with "Stopped, sir." (it can't act or see the plan)."""
+    assert not b._chat_only(said)
+
+
+@pytest.mark.parametrize(
+    "said", ["tell me a joke", "explain black holes", "how are you"]
+)
+def test_plain_chat_still_goes_to_apple(said):
+    assert b._chat_only(said)
+
+
+@pytest.mark.parametrize(
+    ("said", "creator", "setup"),
+    [
+        ("tell me a joke", False, False),
+        ("who made you?", True, False),
+        ("what AI do you run on?", False, True),
+    ],
+)
+def test_apple_hears_creator_and_setup_only_when_asked(
+    brain, monkeypatch, said, creator, setup
+):
+    seen = {}
+
+    def apple(system, turns, rules=None):
+        seen["system"] = system
+        yield "OK."
+        return "OK."
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    list(b.reply_events("t", [{"role": "user", "content": said}]))
+    assert ("your creator" in seen["system"]) is creator
+    assert ("Your setup" in seen["system"]) is setup
+
+
+def test_apple_skips_the_huds_example_exchange():
+    prompt = apple_chat._prompt(
+        [
+            {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
+            {
+                "role": "assistant",
+                "content": "I am Ultron, sir, an AI. You created me.",
+            },
+            {"role": "user", "content": "tell me a joke"},
+        ]
+    )
+    assert "NVIDIA" not in prompt and "You created me" not in prompt
+    assert "tell me a joke" in prompt
