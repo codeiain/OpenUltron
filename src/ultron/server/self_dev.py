@@ -7,8 +7,11 @@ copy), following AGENTS.md. Ultron runs its own checks (protected files, ruff, t
 tests it touched), commits on that branch and tells you what happened. Phase 0
 never pushes or merges.
 
-The agent is Claude Code run headless against OmniRoute (Anthropic-format endpoint),
-in its own config folder, so it never sees the user's Claude login or settings.
+The agent is Claude Code run headless. With ULTRON_PROVIDER=claude-code (the Mac
+setup) it uses the local `claude` and the user's own Claude login, on Sonnet, with the
+user's settings, plugins and MCP servers left out. Otherwise it runs against OmniRoute
+(Anthropic-format endpoint) in its own config folder, so it never sees the user's
+Claude login or settings.
 ponytail: one job at a time; a queue when anyone needs two.
 """
 
@@ -17,6 +20,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -31,11 +36,46 @@ HOME = get_config_dir() / "self-dev"
 PLANNER = os.environ.get("ULTRON_DEV_PLANNER", "nvidia/moonshotai/kimi-k3.1-pro")
 CODER = os.environ.get("ULTRON_DEV_CODER", "nvidia/minimaxai/minimax-m3.1-flash")
 OMNIROUTE = os.environ.get("ULTRON_DEV_GATEWAY", "http://127.0.0.1:20128")
-# The real binary, not the npm .cmd shim: a request passed through cmd.exe could inject.
-CLAUDE = os.environ.get("ULTRON_DEV_CLAUDE") or str(
-    Path(os.environ.get("APPDATA", ""))
-    / "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
-)
+# Login mode (the user's own Claude Code sign-in) uses Sonnet for every step.
+_LOGIN_MODEL = "sonnet"
+
+
+def _login_mode() -> bool:
+    """The user's own Claude Code login (ULTRON_PROVIDER=claude-code), unless a
+    gateway is set explicitly."""
+    from ultron.server.ultron_brain import _provider
+
+    return _provider() == "claude-code" and not os.environ.get("ULTRON_DEV_GATEWAY")
+
+
+def _model(role: str) -> str:
+    """planner / coder / reviewer: ULTRON_DEV_<ROLE> wins, else the mode's default."""
+    env = os.environ.get(f"ULTRON_DEV_{role.upper()}")
+    if env:
+        return env
+    if _login_mode():
+        return _LOGIN_MODEL
+    return {"planner": PLANNER, "coder": CODER, "reviewer": REVIEWER}[role]
+
+
+def _claude_bin() -> str:
+    if os.environ.get("ULTRON_DEV_CLAUDE"):
+        return os.environ["ULTRON_DEV_CLAUDE"]
+    if os.name == "nt":
+        # The real binary, not the npm .cmd shim: cmd.exe could inject.
+        return str(
+            Path(os.environ.get("APPDATA", ""))
+            / "npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+        )
+    return shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+
+
+def _venv_python() -> Path:
+    if os.name == "nt":
+        return REPO / ".venv" / "Scripts" / "python.exe"
+    return REPO / ".venv" / "bin" / "python"
+
+
 # The agent may never change its own rules, the checks, CI, licences or lockfiles.
 PROTECTED = re.compile(
     r"^(AGENTS\.md|scripts/regress\.py|\.github/|src/ultron/server/self_dev\.py"
@@ -91,9 +131,24 @@ REVIEWER = os.environ.get("ULTRON_DEV_REVIEWER", PLANNER)
 SKILLS = Path.home() / ".claude" / "skills"  # the user's ponytail / Karpathy skills
 
 
+# Used when the checkout has neither AGENTS.md nor CLAUDE.md (the repo ships neither).
+_DEFAULT_RULES = """Rules for changing Ultron's code:
+- Make the smallest change that does what was asked; match the surrounding style.
+- Add or update one small test under tests/ that proves the change.
+- Never touch protected files: AGENTS.md, scripts/regress.py, .github/,
+  src/ultron/server/self_dev.py, LICENSE, NOTICE, lockfiles or any .env file.
+- Never add secrets, keys or personal data; never weaken a safety or approval check.
+- No new dependencies and no network calls unless the request needs them.
+- Keep Windows and macOS both working: no hard-coded paths for one platform."""
+
+
 def _rules(*skills: str) -> str:
-    """AGENTS.md plus the named skills, when this machine has them."""
-    parts = [(REPO / "AGENTS.md").read_text(encoding="utf-8")]
+    """AGENTS.md (else CLAUDE.md, else the built-in rules) plus the named skills,
+    when this machine has them."""
+    found = next(
+        (REPO / n for n in ("AGENTS.md", "CLAUDE.md") if (REPO / n).exists()), None
+    )
+    parts = [found.read_text(encoding="utf-8") if found else _DEFAULT_RULES]
     for name in skills:
         f = SKILLS / name / "SKILL.md"
         if f.exists():
@@ -139,38 +194,63 @@ def _git(*args: str, cwd: Path = REPO) -> str:
 
 def _kill(proc: subprocess.Popen) -> None:
     """End the agent and everything it started (a test run it left behind, say)."""
-    if proc.poll() is None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
         subprocess.run(
             ["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True
         )
+        return
+    try:  # started in its own session: its whole process group goes
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except OSError:
+        proc.kill()
 
 
 def _claude(
     prompt: str, model: str, tools: str, allowed: str, timeout: int, rules: str
 ) -> str:
-    """One headless Claude Code run inside the job's worktree, on an OmniRoute model."""
+    """One headless Claude Code run inside the job's worktree: the user's own login
+    (login mode), or an OmniRoute model in a config folder of its own."""
     wt = _job["dir"]
+    login = _login_mode()
     env = {
         **os.environ,
-        "ANTHROPIC_BASE_URL": OMNIROUTE,
-        "ANTHROPIC_AUTH_TOKEN": "omniroute",
-        "ANTHROPIC_MODEL": model,
-        "ANTHROPIC_SMALL_FAST_MODEL": model,
-        "CLAUDE_CONFIG_DIR": str(HOME / "claude-config"),
         "DISABLE_TELEMETRY": "1",
         "PYTHONPATH": str(
             wt / "src"
         ),  # tests import this checkout, not the running one
     }
+    if login:  # nothing inherited may point it at another endpoint or model
+        for k in (
+            "ANTHROPIC_BASE_URL",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_SMALL_FAST_MODEL",
+        ):
+            env.pop(k, None)
+    else:
+        env.update(
+            ANTHROPIC_BASE_URL=OMNIROUTE,
+            ANTHROPIC_AUTH_TOKEN="omniroute",
+            ANTHROPIC_MODEL=model,
+            ANTHROPIC_SMALL_FAST_MODEL=model,
+            CLAUDE_CONFIG_DIR=str(HOME / "claude-config"),
+        )
     for k in [k for k in env if k.endswith(("_API_KEY", "_TOKEN", "_PASSWORD"))]:
-        if k != "ANTHROPIC_AUTH_TOKEN":
-            env.pop(k)  # the agent never sees the user's secrets
+        if login or k != "ANTHROPIC_AUTH_TOKEN":
+            env.pop(k)  # the agent never sees the user's secrets (nor an API key)
+    # The user's own settings, plugins, hooks and MCP servers stay out of it.
+    own = ["--setting-sources", "project", "--strict-mcp-config"] if login else []
     # Fixed argv, no shell: the prompt is one argument, never parsed by a shell.
     proc = subprocess.Popen(  # nosemgrep
         [  # nosemgrep
-            CLAUDE,
+            _claude_bin(),
             "-p",
             prompt,
+            "--model",
+            model,
+            *own,
             "--append-system-prompt",
             rules,
             "--permission-mode",
@@ -189,6 +269,7 @@ def _claude(
         stderr=subprocess.DEVNULL,  # gateway/model warnings must not be read aloud
         text=True,
         encoding="utf-8",
+        start_new_session=os.name != "nt",  # so _kill can end everything it starts
     )
     _job["proc"] = proc
     try:
@@ -212,7 +293,7 @@ def _checks(wt: Path) -> tuple[bool, list[str]]:
     if bad:
         return False, notes + [f"Refused: it touched protected files {bad}."]
     py = [f for f in changed if f.endswith(".py") and (wt / f).exists()]
-    py_exe = str(REPO / ".venv" / "Scripts" / "python.exe")
+    py_exe = str(_venv_python())
     if py:
         for cmd in (["check"], ["format", "--check"]):
             r = subprocess.run(
@@ -245,7 +326,7 @@ def _plan() -> None:
         f"{_job['request']}\n\nRead the relevant code first. Reply with at most 6 "
         "short plain-English steps naming the files, then one line with the main risk. "
         "No code blocks: this is read aloud.",
-        PLANNER,
+        _model("planner"),
         tools="Read,Grep,Glob",
         allowed="Read,Grep,Glob",
         timeout=600,
@@ -267,7 +348,7 @@ def _review(wt: Path) -> str:
         "(ponytail-review). Read the code around it if you need to. Reply with "
         "APPROVE on the first line if it is ready, otherwise CHANGES on the first "
         f"line, then at most 5 numbered fixes.\n\n{diff}",
-        REVIEWER,
+        _model("reviewer"),
         tools="Read,Grep,Glob",
         allowed="Read,Grep,Glob",
         timeout=900,
@@ -277,7 +358,7 @@ def _review(wt: Path) -> str:
 
 def _build() -> None:
     wt = _job["dir"]
-    py_exe = (REPO / ".venv" / "Scripts" / "python.exe").as_posix()
+    py_exe = _venv_python().as_posix()
     task = f"Implement this change: {_job['request']}\n\nAgreed plan:\n{_job['plan']}"
     for round_ in range(2):  # code, review, one round of fixes, review again
         _job["state"] = "coding"
@@ -287,7 +368,7 @@ def _build() -> None:
             "(PYTHONPATH already points here; never edit sys.path). Run only that "
             "test file, never the whole suite: Ultron runs the rest of the checks "
             "itself. Finish with a 3-line summary.",
-            CODER,
+            _model("coder"),
             tools="Read,Edit,Write,Grep,Glob,Bash",
             allowed=(
                 "Read,Edit,Write,Grep,Glob,Bash(uvx ruff:*),"
@@ -432,8 +513,7 @@ def selftest() -> str:
         lines: list[str] = []
         try:
             proc = subprocess.Popen(
-                [str(REPO / ".venv" / "Scripts" / "python.exe"), "-u"]
-                + ["scripts/regress.py", "--quick"],
+                [str(_venv_python()), "-u"] + ["scripts/regress.py", "--quick"],
                 cwd=REPO,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

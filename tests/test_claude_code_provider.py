@@ -191,13 +191,16 @@ def test_timeout_kills(tmp_path, monkeypatch):
 
 def test_api_key_not_passed(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-leak")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.example")
     _fake_cli(
         tmp_path,
         monkeypatch,
         """
         import os, sys, json
         sys.stdin.read()
-        txt = "leaked" if os.environ.get("ANTHROPIC_API_KEY") else "clean"
+        env = os.environ
+        leak = env.get("ANTHROPIC_API_KEY") or env.get("ANTHROPIC_BASE_URL")
+        txt = "leaked" if leak else "clean"
         print(json.dumps({"type": "result", "is_error": False, "result": txt}))
         """,
     )

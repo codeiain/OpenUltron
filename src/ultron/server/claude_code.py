@@ -129,7 +129,16 @@ def stream(
     cmd = command(model, system)
     if not shutil.which(cmd[0]):
         raise ClaudeCodeError(f"Claude Code CLI not found: {cmd[0]}")
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+    # Your own login only: no API key, and nothing inherited (say, from a parent
+    # Claude Code session) pointing it at another endpoint or model.
+    drop = {
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL",
+    }
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     errlog = tempfile.TemporaryFile(mode="w+")  # a pipe could fill and stall the CLI
     try:
         proc = subprocess.Popen(

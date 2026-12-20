@@ -741,6 +741,16 @@ def _run_tool(conv: str, name: str, args: dict[str, Any], said: str = "") -> str
     return result
 
 
+def _self_dev_on() -> bool:
+    """ULTRON_SELF_DEV=1, from the environment or cloud-keys.env."""
+    value = os.environ.get("ULTRON_SELF_DEV")
+    if value is None:
+        from ultron.server.cloud_router import _load_keys
+
+        value = _load_keys().get("ULTRON_SELF_DEV", "")
+    return value.strip() == "1"
+
+
 def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") -> str:
     from ultron import owner_lock
 
@@ -749,7 +759,7 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
     if (
         name == "self_dev"
         and args.get("action") in ("start", "go", "apply", "note")
-        and os.environ.get("ULTRON_SELF_DEV") != "1"
+        and not _self_dev_on()
     ):  # experimental: Ultron changing its own code is opt-in
         return (
             "Changing my own code is switched off in this version. It's experimental; "

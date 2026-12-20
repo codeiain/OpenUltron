@@ -204,3 +204,97 @@ def test_a_waiting_job_survives_a_restart(tmp_path, monkeypatch):
     self_dev._job.clear()
     self_dev._load()
     assert not self_dev._job
+
+
+# -- macOS: your own Claude Code login ------------------------------------------------
+
+
+def _capture_popen(monkeypatch, sd, tmp_path):
+    seen = {}
+
+    class FakeProc:
+        pid = 4321
+
+        def communicate(self, timeout=None):
+            return "PLAN", None
+
+        def poll(self):
+            return 0
+
+    def fake_popen(args, **kw):
+        seen.update(args=args, **kw)
+        return FakeProc()
+
+    monkeypatch.setattr(sd.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(sd, "_job", {"dir": tmp_path, "state": "planning"})
+    return seen
+
+
+def test_login_mode_uses_your_claude_and_no_gateway(monkeypatch, tmp_path):
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "claude-code")
+    monkeypatch.delenv("ULTRON_DEV_GATEWAY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-must-not-leak")
+    seen = _capture_popen(monkeypatch, sd, tmp_path)
+    assert sd._login_mode()
+    assert (
+        sd._claude("plan it", sd._model("planner"), "Read", "Read", 60, "rules")
+        == "PLAN"
+    )
+    env, args = seen["env"], seen["args"]
+    monkeypatch_note = "inherited endpoint settings are dropped; your own config stays"
+    assert "ANTHROPIC_BASE_URL" not in env, monkeypatch_note
+    assert env.get("CLAUDE_CONFIG_DIR") != str(sd.HOME / "claude-config")
+    assert "ANTHROPIC_API_KEY" not in env  # your Pro login, never an API key
+    assert args[args.index("--model") + 1] == "sonnet"
+    assert "--strict-mcp-config" in args  # your MCP servers stay out of it
+    assert seen.get("start_new_session") is True  # so stop can end its whole group
+
+
+def test_gateway_mode_unchanged(monkeypatch, tmp_path):
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "")
+    seen = _capture_popen(monkeypatch, sd, tmp_path)
+    assert not sd._login_mode()
+    sd._claude("plan it", sd._model("planner"), "Read", "Read", 60, "rules")
+    assert seen["env"]["ANTHROPIC_BASE_URL"] == sd.OMNIROUTE
+    assert "CLAUDE_CONFIG_DIR" in seen["env"]
+
+
+def test_venv_python_per_platform(monkeypatch):
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setattr(sd.os, "name", "posix")
+    assert sd._venv_python().as_posix().endswith(".venv/bin/python")
+    monkeypatch.setattr(sd.os, "name", "nt")
+    assert sd._venv_python().as_posix().endswith(".venv/Scripts/python.exe")
+
+
+def test_switch_read_from_keys_file(monkeypatch):
+    """On a Mac, cloud-keys.env never reaches the environment: read it there too."""
+    from ultron.server import cloud_router
+    from ultron.server import ultron_brain as b
+
+    monkeypatch.delenv("ULTRON_SELF_DEV", raising=False)
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: {"ULTRON_SELF_DEV": "1"})
+    assert b._self_dev_on()
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: {})
+    assert not b._self_dev_on()
+    monkeypatch.setenv("ULTRON_SELF_DEV", "1")
+    assert b._self_dev_on()
+
+
+def test_rules_without_agents_md(tmp_path, monkeypatch):
+    """The repo ships no AGENTS.md (the author keeps it locally): built-in rules."""
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setattr(sd, "REPO", tmp_path)
+    monkeypatch.setattr(sd, "SKILLS", tmp_path / "none")
+    rules = sd._rules()
+    assert "test" in rules.lower() and "protected" in rules.lower()
+    (tmp_path / "CLAUDE.md").write_text("Use ruff.")
+    assert sd._rules().startswith("Use ruff.")
+    (tmp_path / "AGENTS.md").write_text("Agents first.")
+    assert sd._rules().startswith("Agents first.")
