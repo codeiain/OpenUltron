@@ -1,5 +1,7 @@
 """ULTRON_PROVIDER sends the voice brain straight to a provider instead of OmniRoute."""
 
+import json
+
 from ultron.server import ultron_brain as b
 
 
@@ -109,3 +111,18 @@ def test_provider_read_from_keys_file(monkeypatch):
     assert b._provider() == "claude-code"
     monkeypatch.setenv("ULTRON_PROVIDER", "gemini")  # the environment wins
     assert b._provider() == "gemini"
+
+
+def test_garbled_text_call_is_dropped():
+    """Claude once wrote a call inside a call; the outer one took the markup as its
+    title and made a junk note. A call with tool markup in a value is dropped."""
+    content = (
+        "<tool_call><function=make_note><parameter=title><tool_call>"
+        "<function=make_note><parameter=title>Ultron test note</parameter>"
+        "<parameter=text>hi</parameter></function></tool_call>"
+        "<tool_call><function=make_note><parameter=title>Ultron test note"
+        "</parameter><parameter=text>hi</parameter></function></tool_call>"
+    )
+    calls = b._text_tool_calls(content)
+    titles = [json.loads(c["function"]["arguments"])["title"] for c in calls]
+    assert titles == ["Ultron test note"]

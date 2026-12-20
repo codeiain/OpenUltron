@@ -859,19 +859,24 @@ def _text_tool_calls(content: str) -> list[dict[str, Any]]:
             v.lower(), int(v) if v.isdigit() else v
         )
 
-    return [
-        {
-            "id": f"text-call-{i}",
-            "type": "function",
-            "function": {
-                "name": name,
-                "arguments": json.dumps(
-                    {k: coerce(v) for k, v in _TEXT_PARAM.findall(body)}
-                ),
-            },
-        }
-        for i, (name, body) in enumerate(_TEXT_CALL.findall(content))
-    ]
+    calls = []
+    for name, body in _TEXT_CALL.findall(content):
+        params = _TEXT_PARAM.findall(body)
+        # A garbled call (one written inside another) carries tool markup in its
+        # values: drop it rather than act on it (it once made a junk-titled note).
+        if any(_TEXT_CALL_START.search(v) or "<parameter=" in v for _, v in params):
+            continue
+        calls.append(
+            {
+                "id": f"text-call-{len(calls)}",
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps({k: coerce(v) for k, v in params}),
+                },
+            }
+        )
+    return calls
 
 
 _BARE_CALL = re.compile(
