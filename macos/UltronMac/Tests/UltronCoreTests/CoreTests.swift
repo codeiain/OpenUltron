@@ -49,6 +49,17 @@ final class APITests: XCTestCase {
         XCTAssertTrue(empty.events.isEmpty)
         XCTAssertFalse(empty.hudListening)
         XCTAssertFalse(empty.quiet)
+        XCTAssertNil(empty.note)
+    }
+
+    func testNoteDecodes() throws {
+        let json = #"{"note":{"at":5.5,"title":"Shopping","folder":"Notes","text":"Wine\nMayo"}}"#
+        let e = try JSONDecoder().decode(EventsResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(e.note?.title, "Shopping")
+        XCTAssertEqual(e.note?.text, "Wine\nMayo")
+        XCTAssertEqual(e.note?.at, 5.5)
+        let none = try JSONDecoder().decode(EventsResponse.self, from: Data(#"{"note":{"at":0}}"#.utf8))
+        XCTAssertNil(none.note)  // nothing read yet
     }
 
     func testReplyRequestEncodes() throws {

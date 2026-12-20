@@ -2507,6 +2507,7 @@ def ultron_events(
         "vision_on": _VISION["on"],
         "vision_mini": _VISION["mini"],
         "quiet": _QUIET["on"],
+        "note": assistant_tools.NOTE_VIEW,
         "pilot_on": pilot_mode.active(),
         "pilot_status": pilot_mode.STATE["status"],
         "pilot_step": pilot_mode.STATE["step"],

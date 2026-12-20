@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let ears = Ears()
     private let hud = HUDWindow()
     private let bubble = Bubble()
+    private let noteWindow = NoteWindow()
+    /// The last note shown; nil until the first events poll (an old note isn't reopened).
+    private var noteSeen: Double?
     private var orb: Orb!
     private var statusItem: NSStatusItem!
     private var client: UltronClient!
@@ -166,6 +169,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     if e.restartAt > launchedAt { restart() }
                     if e.quiet != quiet { client.quiet(quiet) }  // the server restarted
+                    if let seen = noteSeen, let note = e.note, note.at > seen {
+                        noteWindow.show(note)  // Ultron just read this note
+                    }
+                    noteSeen = max(noteSeen ?? 0, e.note?.at ?? 0)
                     for ev in e.events where Date().timeIntervalSince1970 - ev.ts < 600 {
                         respond(ev.text)
                         notify(ev.text)

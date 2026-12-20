@@ -115,3 +115,45 @@ def test_writing_needs_asking(notes, monkeypatch):
         "add milk to my shopping note",
     )
     assert made == [("Ideas", "robots", None), ("Shopping", "milk")]
+
+
+def test_no_words_lists_recent_notes(notes):
+    """'Read my notes' asks with no words: list the most recently edited notes
+    (AppleScript's `contains ""` matches nothing)."""
+    fake, calls = notes
+    fake.reply = RS.join(
+        [f"Old{US}-900000", f"Newest{US}-60", f"Middle{US}-7200", f"Empty{US}x"]
+    )
+    out = mac_notes.find_notes("")
+    assert [n["title"] for n in out] == ["Newest", "Middle", "Old", "Empty"]
+    assert out[0]["modified"]  # readable
+    assert "whose name contains" not in calls[0][0]  # every note, no search
+
+
+def test_folder_with_no_words_lists_it(notes):
+    fake, calls = notes
+    fake.reply = f"A{US}-5"
+    mac_notes.find_notes("", "Work")
+    assert calls[0][1] == ["Work"] and "whose name contains" not in calls[0][0]
+
+
+def test_read_note_is_shown_in_the_app(notes, monkeypatch):
+    """The Mac app shows the note Ultron read in a viewer window (via events)."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron.server.ultron_brain import ultron_router
+
+    monkeypatch.setattr(
+        mac_notes,
+        "read_note",
+        lambda t: {"title": "Shopping", "folder": "Notes", "text": "Wine\nMayo"},
+    )
+    at.run("read_note", {"title": "shopping"}, "read my shopping note")
+    app = FastAPI()
+    app.include_router(ultron_router)
+    note = TestClient(app, base_url="http://127.0.0.1").get(
+        "/v1/ultron/events?client=desktop"
+    ).json()["note"]
+    assert note["title"] == "Shopping" and note["text"] == "Wine\nMayo"
+    assert note["at"] > 0
