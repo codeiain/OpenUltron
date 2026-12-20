@@ -1640,6 +1640,15 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
 _CLAUDE_ONLY_TOOLS = ("desktop_", "browser_", "pilot", "self_dev", "bugbounty_")
 
 
+def _repeats(new: str, said: str) -> bool:
+    """True when `new` mostly repeats what was already said (most of its words were)."""
+    words = {w for w in re.findall(r"[a-z']+", new.lower()) if len(w) > 2}
+    if len(words) < 3:
+        return False
+    before = set(re.findall(r"[a-z']+", said.lower()))
+    return len(words & before) / len(words) >= 0.7
+
+
 def _apple_finish(question: str, said_first: str, results: list[str]):
     """After a tool ran, Apple's on-device model writes the spoken answer from its
     results (saves Claude a second call). The short answer is checked whole before
@@ -1843,6 +1852,10 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     nudged = shown = checked = False
     rounds = 0
+    # Said so far this reply, and tool calls already run: the model sometimes calls the
+    # same tool again and says the same thing twice ("still being coded" x2).
+    spoken = ""
+    done_calls: dict[str, str] = {}
     # Repeat guard + checked "done" (from Open Skydive): PC actions whose result said
     # nothing changed. Doing one again is refused; a reply right after one is held
     # and checked once instead of being spoken as "Done".
@@ -1860,6 +1873,9 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             convo, own_browser, effort="low" if page_task and rounds == 0 else None
         )
         buf, live, muted = "", False, False
+        # Once something was said, a later round is held whole and checked: a repeat
+        # of what was said is dropped instead of spoken again.
+        hold = shown
         while True:
             try:
                 delta = next(gen)
@@ -1874,6 +1890,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 ):  # a text tool call started mid-answer: hide it
                     muted = True
                     continue
+                spoken += delta
                 yield delta
                 continue
             buf += delta
@@ -1885,6 +1902,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 continue  # still a lowercase word: wait for what follows
             if (
                 head
+                and not hold
                 and not (unverified and not checked)
                 and not head.startswith("<")
                 and len(head.strip()) >= 3
@@ -1895,6 +1913,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 )
             ):
                 live = True
+                spoken += buf
                 yield (" " if shown else "") + buf.lstrip()
                 shown = True
         content = msg.get("content") or ""
@@ -1917,7 +1936,13 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 continue
             # 'desktop_click {"id": 15} Done.': never speak a call written as text.
             text = re.sub(r"\b[a-z]+_[a-z_]+\s*\{[^{}]*\}\s*", "", text).strip()
-            if not live and text and not text.startswith("<"):
+            if (
+                not live
+                and text
+                and not text.startswith("<")
+                and not (hold and _repeats(text, spoken))
+            ):
+                spoken += " " + text
                 yield (" " if shown else "") + text
                 shown = True
             # The model sometimes only *announces* an action ("Opening GitHub now",
@@ -1983,13 +2008,19 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 )
             elif (
                 key := fn.get("name", "") + json.dumps(args, sort_keys=True)
-            ) in no_change:
+            ) in done_calls:
+                result = (
+                    "Already done earlier in this reply; the result was: "
+                    f"{done_calls[key][:600]} Don't run it again: answer the user now."
+                )
+            elif key in no_change:
                 result = (
                     f"Skipped: you already did exactly this and {_NO_CHANGE}. Do "
                     "something different, or tell the user what is blocking."
                 )
             else:
                 result = _run_tool(conv, fn.get("name", ""), args, last)
+                done_calls[key] = result
                 if _NO_CHANGE in result:
                     no_change.add(key)
                 if fn.get("name") == "desktop_click":

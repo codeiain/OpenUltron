@@ -229,3 +229,98 @@ def test_mac_gets_no_windows_only_tools(monkeypatch):
     assert "bugbounty" not in b._guard_prompt()
     monkeypatch.setenv("ULTRON_BUGBOUNTY", "1")
     assert "bugbounty_scope" in {t["function"]["name"] for t in b._tools(False)}
+
+
+def _scripted(rounds_out):
+    """A fake Claude: each round is (spoken text, tool call or None)."""
+    state = {"n": 0}
+
+    def claude(convo, *a, **k):
+        text, call = rounds_out[min(state["n"], len(rounds_out) - 1)]
+        state["n"] += 1
+        if text:
+            yield text
+        calls = None
+        if call:
+            calls = [{"id": f"c{state['n']}", "type": "function", "function": call}]
+        return {"content": text, "tool_calls": calls}
+
+    return claude
+
+
+def _quiet_brain(monkeypatch):
+    from ultron.server import apple_chat, assistant_tools
+
+    monkeypatch.setattr(b, "_instant", lambda *a, **k: None)
+    monkeypatch.setattr(b, "_prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(assistant_tools, "memory_facts", lambda *a: [])
+    monkeypatch.setattr(apple_chat, "enabled", lambda: False)
+
+
+def test_same_tool_call_runs_once_per_reply(monkeypatch):
+    """Claude checked the self-dev status twice in one reply and spoke both times."""
+    _quiet_brain(monkeypatch)
+    status = {"name": "self_dev", "arguments": '{"action": "status"}'}
+    monkeypatch.setattr(
+        b,
+        "_chat_stream",
+        _scripted([("", status), ("", status), ("Still being coded, sir.", None)]),
+    )
+    ran = []
+    monkeypatch.setattr(
+        b, "_run_tool", lambda conv, name, args, said="": ran.append(name) or "coding"
+    )
+    out = "".join(
+        i
+        for i in b.reply_events("t", [{"role": "user", "content": "eta?"}])
+        if isinstance(i, str)
+    )
+    assert ran == ["self_dev"]
+    assert out.strip() == "Still being coded, sir."
+
+
+def test_a_repeated_answer_is_not_said_twice(monkeypatch):
+    _quiet_brain(monkeypatch)
+    status = {"name": "self_dev", "arguments": '{"action": "status"}'}
+    monkeypatch.setattr(
+        b,
+        "_chat_stream",
+        _scripted(
+            [
+                (
+                    "The iPhone app is still being coded, sir. I'll tell you then.",
+                    status,
+                ),
+                ("The iPhone app is still being coded, sir, no estimate yet.", None),
+            ]
+        ),
+    )
+    monkeypatch.setattr(b, "_run_tool", lambda conv, name, args, said="": "coding")
+    out = "".join(
+        i
+        for i in b.reply_events("t", [{"role": "user", "content": "eta?"}])
+        if isinstance(i, str)
+    )
+    assert out.count("still being coded") == 1
+
+
+def test_new_information_after_a_tool_is_still_said(monkeypatch):
+    _quiet_brain(monkeypatch)
+    cal = {"name": "calendar_events", "arguments": '{"day": "tomorrow"}'}
+    monkeypatch.setattr(
+        b,
+        "_chat_stream",
+        _scripted(
+            [
+                ("Checking your calendar, sir.", cal),
+                ("You have a dentist appointment at 3pm.", None),
+            ]
+        ),
+    )
+    monkeypatch.setattr(b, "_run_tool", lambda conv, name, args, said="": "Dentist 3pm")
+    out = "".join(
+        i
+        for i in b.reply_events("t", [{"role": "user", "content": "tomorrow?"}])
+        if isinstance(i, str)
+    )
+    assert "Checking your calendar" in out and "dentist appointment at 3pm" in out
