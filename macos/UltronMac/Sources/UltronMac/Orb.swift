@@ -70,13 +70,33 @@ final class OrbView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let orb = NSRect(x: 0, y: bounds.height - bounds.width, width: bounds.width, height: bounds.width)
         OrbArt.draw(in: ctx, rect: orb, phase: phase, state: state)
-        // label with a shadow, readable on any wallpaper
+        let label = OrbView.label(state.color)
+        label.draw(
+            at: NSPoint(x: bounds.midX - label.size.width / 2, y: 2), from: .zero,
+            operation: .sourceOver, fraction: 1)
+    }
+
+    /// The "U L T R O N" label, drawn once per colour and reused. Laying the text out
+    /// 20-30 times a second once crashed inside macOS's text engine (a font attribute
+    /// came back empty mid-layout).
+    private static var labels: [NSColor: NSImage] = [:]
+
+    private static func label(_ color: NSColor) -> NSImage {
+        if let cached = labels[color] { return cached }
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
-        let label = NSAttributedString(string: "U L T R O N", attributes: [
-            .font: font, .foregroundColor: state.color,
-            .shadow: { let s = NSShadow(); s.shadowColor = .black; s.shadowBlurRadius = 3; return s }(),
-        ])
-        label.draw(at: NSPoint(x: bounds.midX - label.size().width / 2, y: 4))
+        let shadow = NSShadow()
+        shadow.shadowColor = .black
+        shadow.shadowBlurRadius = 3
+        let text = NSAttributedString(
+            string: "U L T R O N",
+            attributes: [.font: font, .foregroundColor: color, .shadow: shadow])
+        let size = NSSize(width: ceil(text.size().width) + 8, height: ceil(text.size().height) + 6)
+        let image = NSImage(size: size)
+        image.lockFocus()
+        text.draw(at: NSPoint(x: 4, y: 3))
+        image.unlockFocus()
+        labels[color] = image
+        return image
     }
 
     override func rightMouseDown(with e: NSEvent) {
