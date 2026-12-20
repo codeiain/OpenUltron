@@ -205,3 +205,28 @@ def test_words_spoken_before_a_tool_are_kept(monkeypatch):
     said = [m for m in rounds[1] if m.get("role") == "assistant"][-1]
     assert said["content"] == "Stopping it now, sir."
     assert said["tool_calls"][0]["function"]["name"] == "self_dev"
+
+
+def test_mac_gets_no_windows_only_tools(monkeypatch):
+    """Every Claude call carries the tool list: Windows-only tools and the opt-in
+    bug-bounty tools were ~1,500 tokens of dead weight per question on a Mac."""
+    monkeypatch.setattr(b.sys, "platform", "darwin")
+    monkeypatch.delenv("ULTRON_BUGBOUNTY", raising=False)
+    names = {t["function"]["name"] for t in b._tools(False)}
+    assert not names & {
+        "app_usage",
+        "clean_temp_files",
+        "startup_apps",
+        "set_startup_app",
+        "lock_pc",
+        "power",
+        "set_brightness",
+        "media_control",
+        "read_screen",
+        "bugbounty_scope",
+        "bugbounty_recon",
+    }
+    assert {"get_weather", "search_brain", "set_reminder", "check_email"} <= names
+    assert "bugbounty" not in b._guard_prompt()
+    monkeypatch.setenv("ULTRON_BUGBOUNTY", "1")
+    assert "bugbounty_scope" in {t["function"]["name"] for t in b._tools(False)}

@@ -184,6 +184,7 @@ def test_ultron_brain_default_wiring_includes_optional_modules(monkeypatch) -> N
 
     monkeypatch.delenv("ULTRON_DISABLE_DESKTOP_CONTROL", raising=False)
     monkeypatch.delenv("ULTRON_DISABLE_BUGBOUNTY", raising=False)
+    monkeypatch.setenv("ULTRON_BUGBOUNTY", "1")  # bug-bounty tools are opt-in
     monkeypatch.setattr(sys, "platform", "win32")  # desktop control is Windows-only
 
     fake_desktop = SimpleNamespace(

@@ -12,12 +12,15 @@ Uses the CLI's own sign-in (run ``claude`` once and log in). For personal use on
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
 from typing import Any, Generator
+
+logger = logging.getLogger(__name__)
 
 NAME = "claude-code"
 DEFAULT_MODEL = "haiku"
@@ -76,9 +79,12 @@ def build_prompt(
         lead += 1
     system = "\n\n".join(_text(m.get("content")) for m in messages[:lead])
     if tools:
-        system += _TOOL_RULES + "\n".join(
+        # The tool list goes first: it's the same on every call, so it stays in
+        # Claude's prompt cache while the time, memory and history after it change.
+        listing = "\n".join(
             json.dumps(t.get("function", t), separators=(",", ":")) for t in tools
         )
+        system = (_TOOL_RULES.strip() + "\n" + listing + "\n\n# You\n" + system).strip()
     lines: list[str] = []
     tool_names: dict[str, str] = {}
     for m in messages[lead:]:
@@ -185,6 +191,15 @@ def stream(
                     content += delta["text"]
                     yield delta["text"]
             elif ev.get("type") == "result":
+                u = ev.get("usage") or {}
+                # Token use per call, to keep an eye on the user's Claude limits.
+                logger.warning(
+                    "Claude Code tokens: in %s, cache write %s, cache read %s, out %s",
+                    u.get("input_tokens"),
+                    u.get("cache_creation_input_tokens"),
+                    u.get("cache_read_input_tokens"),
+                    u.get("output_tokens"),
+                )
                 if ev.get("is_error"):
                     error = str(ev.get("result") or ev.get("subtype") or "error")
                 else:

@@ -112,8 +112,10 @@ def test_claimed_actions_without_a_tool_are_caught():
         assert not (b._CLAIMED_DONE.match(said) or b._ANNOUNCED.search(said)), said
 
 
-def test_pause_and_resume_a_reel_use_the_media_key_and_bare_calls_run():
+def test_pause_and_resume_a_reel_use_the_media_key_and_bare_calls_run(monkeypatch):
     from ultron.server import ultron_brain as b
+
+    monkeypatch.setattr(b, "_NOT_ON_MAC", set())  # media keys are Windows-only
 
     def routed(said):
         for p, f in b._INSTANT:

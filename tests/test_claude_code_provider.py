@@ -83,7 +83,8 @@ def test_build_prompt_lists_tools_and_format():
         ],
         TOOLS,
     )
-    assert system.startswith("You are Ultron.")
+    # the fixed tool list comes first, so it stays cached when the time etc. change
+    assert system.index("get_weather") < system.index("You are Ultron.")
     assert "get_weather" in system and '"location"' in system
     assert "<function=" in system and "<parameter=" in system
     assert "hi" in transcript and "You are Ultron." not in transcript

@@ -491,7 +491,25 @@ def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
 
 
 def _bugbounty_enabled() -> bool:
-    return not _env_disabled("ULTRON_DISABLE_BUGBOUNTY")
+    # Opt-in (ULTRON_BUGBOUNTY=1): its tools are ~1,500 characters on every call.
+    return os.environ.get("ULTRON_BUGBOUNTY") == "1" and not _env_disabled(
+        "ULTRON_DISABLE_BUGBOUNTY"
+    )
+
+
+# Tools that only work on Windows (key codes, PowerShell, registry, Windows paths) or
+# need the local Ollama model: left out on a Mac, where they'd only cost tokens.
+_NOT_ON_MAC = {
+    "app_usage",
+    "clean_temp_files",
+    "startup_apps",
+    "set_startup_app",
+    "lock_pc",
+    "power",
+    "set_brightness",
+    "media_control",
+    "read_screen",
+}
 
 
 def _guard_prompt() -> str:
@@ -538,6 +556,8 @@ def _tools(own_browser: bool = True) -> list[dict[str, Any]]:
     """All tools. Ultron's own browser (browser_*) only once the user asked for it:
     a small model otherwise reaches for it instead of the user's own Edge."""
     tools = TOOLS + [t for m in _modules() for t in m.TOOLS]
+    if sys.platform == "darwin":
+        tools = [t for t in tools if t["function"]["name"] not in _NOT_ON_MAC]
     if own_browser:
         return tools
     return [t for t in tools if not t["function"]["name"].startswith("browser_")]
