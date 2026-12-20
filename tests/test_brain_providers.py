@@ -166,12 +166,11 @@ def test_ultron_knows_the_user_is_its_creator(monkeypatch):
     monkeypatch.setattr(assistant_tools, "memory_facts", lambda *a: [])
     monkeypatch.setattr(b, "_chat_stream", claude)
     monkeypatch.setattr(apple_chat, "stream", apple)
-    monkeypatch.setattr(apple_chat, "enabled", lambda: True)
-    list(b.reply_events("t", [{"role": "user", "content": "who made you?"}]))
     monkeypatch.setattr(apple_chat, "enabled", lambda: False)
+    list(b.reply_events("t", [{"role": "user", "content": "who made you?"}]))
     list(b.reply_events("t2", [{"role": "user", "content": "open notes"}]))
-    for brain in ("apple", "main"):
-        assert "talking to you is your creator" in seen[brain]
+    # who made it goes to Claude now (Apple's model sorts it as needing Claude)
+    assert "talking to you is your creator" in seen["main"]
 
 
 def test_words_spoken_before_a_tool_are_kept(monkeypatch):

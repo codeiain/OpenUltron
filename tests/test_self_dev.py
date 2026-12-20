@@ -381,10 +381,3 @@ def test_stop_reaches_a_running_or_waiting_job(monkeypatch, said):
         assert _routed(said) == ("self_dev", {"action": "stop"})
     monkeypatch.setattr(sd, "_job", {"state": "done"})
     assert _routed(said) is None
-
-
-@pytest.mark.parametrize("said", ["ok go a head", "stop", "yes", "cancel it", "go"])
-def test_short_commands_never_go_to_apple(said):
-    from ultron.server import ultron_brain as b
-
-    assert not b._chat_only(said)

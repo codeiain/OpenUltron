@@ -86,39 +86,22 @@ def test_enabled_reads_env_or_keys_file(monkeypatch):
 # -- routing in the brain -------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "said",
-    [
-        "any new emails?",
-        "what's on my calendar tomorrow",
-        "remind me to call Mom",
-        "what's the weather in Leeds",
-        "search for flights to Delhi",
-        "who won the match last night",
-        "open Safari",
-        "add milk to my shopping list",
-        "what's 17 times 23",
-        "what is 15% of 80",
-        "calculate the square root of 2",
-    ],
-)
-def test_tool_questions_skip_apple(said):
-    assert not b._chat_only(said)
-
-
-@pytest.mark.parametrize(
-    "said", ["tell me a joke", "explain black holes simply", "how are you, Ultron?"]
-)
-def test_chat_goes_to_apple(said):
-    assert b._chat_only(said)
-
-
 @pytest.fixture
 def brain(monkeypatch):
     monkeypatch.setattr(b, "_instant", lambda *a, **k: None)
     monkeypatch.setattr(b, "_prefetch", lambda *a, **k: None)
     monkeypatch.setattr(assistant_tools, "memory_facts", lambda: [])
     monkeypatch.setattr(apple_chat, "enabled", lambda: True)
+    # Apple's model sorts each message; here, plain chat stays with it
+    monkeypatch.setattr(
+        apple_chat,
+        "route",
+        lambda said: (
+            apple_chat.TALK
+            if said.strip().lower() in {"tell me a joke", "how are you?"}
+            else "current_information"
+        ),
+    )
     b._DRAFTS.clear()
     b._FINAL.clear()
     calls = {"claude": 0}
@@ -166,12 +149,6 @@ def test_apple_failure_goes_to_claude(brain, monkeypatch):
 
     monkeypatch.setattr(apple_chat, "stream", apple)
     out = list(b.reply_events("t", [{"role": "user", "content": "tell me a joke"}]))
-    assert _text(out) == "Claude here."
-
-
-def test_tool_question_never_tries_apple(brain, monkeypatch):
-    monkeypatch.setattr(apple_chat, "stream", lambda *a: pytest.fail("used Apple"))
-    out = list(b.reply_events("t", [{"role": "user", "content": "any new emails?"}]))
     assert _text(out) == "Claude here."
 
 
@@ -314,53 +291,6 @@ def test_after_tool_prompt_has_no_creator_line(brain, monkeypatch):
 # -- status questions, follow-ups, and saying only what was asked ----------------------
 
 
-@pytest.mark.parametrize(
-    "said",
-    [
-        "what are you working on",
-        "show me",
-        "do it",
-        "open that",
-        "what's the status",
-        "read me the plan",
-    ],
-)
-def test_status_and_follow_ups_go_to_claude(said):
-    """Apple answered "show me" with "Stopped, sir." (it can't act or see the plan)."""
-    assert not b._chat_only(said)
-
-
-@pytest.mark.parametrize(
-    "said", ["tell me a joke", "explain black holes", "how are you"]
-)
-def test_plain_chat_still_goes_to_apple(said):
-    assert b._chat_only(said)
-
-
-@pytest.mark.parametrize(
-    ("said", "creator", "setup"),
-    [
-        ("tell me a joke", False, False),
-        ("who made you?", True, False),
-        ("what AI do you run on?", False, True),
-    ],
-)
-def test_apple_hears_creator_and_setup_only_when_asked(
-    brain, monkeypatch, said, creator, setup
-):
-    seen = {}
-
-    def apple(system, turns, rules=None):
-        seen["system"] = system
-        yield "OK."
-        return "OK."
-
-    monkeypatch.setattr(apple_chat, "stream", apple)
-    list(b.reply_events("t", [{"role": "user", "content": said}]))
-    assert ("your creator" in seen["system"]) is creator
-    assert ("Your setup" in seen["system"]) is setup
-
-
 def test_apple_skips_the_huds_example_exchange():
     prompt = apple_chat._prompt(
         [
@@ -374,3 +304,59 @@ def test_apple_skips_the_huds_example_exchange():
     )
     assert "NVIDIA" not in prompt and "You created me" not in prompt
     assert "tell me a joke" in prompt
+
+
+# -- Apple's model decides (no keyword lists) ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "change_something",
+        "the_users_own_data",
+        "current_information",
+        "refers_to_earlier",
+    ],
+)
+def test_apple_routes_everything_but_talk_to_claude(brain, monkeypatch, kind):
+    seen = []
+    monkeypatch.setattr(apple_chat, "route", lambda said: seen.append(said) or kind)
+    monkeypatch.setattr(apple_chat, "stream", lambda *a, **k: pytest.fail("answered"))
+    out = list(b.reply_events("t", [{"role": "user", "content": "anything at all"}]))
+    assert _text(out) == "Claude here." and seen == ["anything at all"]
+
+
+def test_routing_failure_goes_to_claude(brain, monkeypatch):
+    def broken(said):
+        raise apple_chat.AppleChatError("model busy")
+
+    monkeypatch.setattr(apple_chat, "route", broken)
+    out = list(b.reply_events("t", [{"role": "user", "content": "tell me a joke"}]))
+    assert _text(out) == "Claude here."
+
+
+def test_talk_answer_is_checked_whole(brain, monkeypatch):
+    """A late "HANDOFF" in Apple's answer is never spoken: Claude answers."""
+
+    def apple(system, turns, rules=None):
+        yield "Sure, sir. "
+        yield "HANDOFF"
+        return "Sure, sir. HANDOFF"
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    out = list(b.reply_events("t", [{"role": "user", "content": "tell me a joke"}]))
+    assert _text(out) == "Claude here."
+
+
+def test_route_reads_a_typed_form(monkeypatch):
+    seen = {}
+
+    def classify(said):
+        seen["said"] = said
+        return {"wants": "a joke", "kind": apple_chat.TALK}
+
+    monkeypatch.setattr(apple_chat, "_classify", classify)
+    assert (
+        apple_chat.route("tell me a joke") == apple_chat.TALK
+        and seen["said"] == "tell me a joke"
+    )

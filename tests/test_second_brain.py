@@ -11,7 +11,6 @@ import pytest
 from ultron.connectors._stubs import Document
 from ultron.server import assistant_tools as at
 from ultron.server import second_brain as sb
-from ultron.server import ultron_brain as b
 
 
 class FakeEmbedder:
@@ -143,19 +142,6 @@ def test_tools(brain, monkeypatch):
     )
     assert out["untrusted"] and out["data"][0]["title"] == "Leeds trip"
     assert "asked" in at.run("save_page", {"url": "https://example.org"}, "hello")
-
-
-@pytest.mark.parametrize(
-    "said",
-    [
-        "what did I say about the boiler",
-        "find my notes on the Leeds trip",
-        "search my second brain for sleep",
-        "what did you tell me about vision mode yesterday",
-    ],
-)
-def test_brain_questions_go_to_claude(said):
-    assert not b._chat_only(said)
 
 
 def test_one_long_note_cannot_crowd_out_the_rest(brain):

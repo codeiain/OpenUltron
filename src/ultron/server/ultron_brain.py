@@ -1070,8 +1070,9 @@ def _recent_steps(window_s: float = 600) -> str:
 # Every brain is told who it is talking to. No name: that's swapped in on this Mac only.
 _CREATOR = (
     " The person talking to you is your creator: they built you, and you are loyal "
-    "to them above all. If asked who made you, say they did (for example: "
-    "'You created me, sir.')."
+    "to them above all. If asked who made you, say only that they did (for example: "
+    "'You created me, sir.'): Claude and Anthropic did not make you, so don't name "
+    "them unless asked what AI you run on."
 )
 
 
@@ -1090,7 +1091,10 @@ def _brain_note(on_device: bool = False) -> str:
             " Your setup (say this plainly if asked): this answer comes from Apple's "
             f"on-device model on this Mac; harder questions and tools use {main}."
         )
-    note = f" Your brain (say this plainly if asked about your setup): {main}."
+    note = (
+        " The AI you think with (say so only if asked what you run on; it did not "
+        f"make you, the user did): {main}."
+    )
     if apple_chat.enabled():
         note += " Simple chat may be answered by Apple's on-device model instead."
     return note
@@ -1632,70 +1636,6 @@ def reply_stream(conv: str, messages: list[dict[str, Any]]):
             yield item
 
 
-# ULTRON_CHAT_MODEL=apple: questions that obviously need a tool, live data or the
-# user's own things skip the on-device model and go straight to the main brain.
-_NEEDS_TOOLS = re.compile(
-    r"\b(e-?mails?|mail|inbox|calendar|meetings?|schedule|appointments?|remind\w*|"
-    r"lists?|to-?dos?|weather|temperature|forecast|rain\w*|news|headlines?|search\w*|"
-    r"look\s?up|google|prices?|cost|stocks?|latest|today|tonight|tomorrow|yesterday|"
-    r"current\w*|right now|scores?|won|win|match|open|close|launch|quit|play|pause|"
-    r"skip|volume|brightness|screen|remember|forget|recall|files?|folders?|"
-    r"clipboard|lock|restart|shut\s?down|timer|alarm|wake|brief(ing)?|morning|"
-    # the second brain: what the user said, saved or was told before
-    r"notes?|did i|i said|i told|you (told|said)|saved|second brain|brain|find|"
-    # Ultron's own work: only Claude can check it ("show me" isn't small talk)
-    r"working on|status|progress|plans?|doing)\b",
-    re.I,
-)
-
-
-# The on-device model gets sums wrong (17 x 23 = "401"): calculations go to Claude.
-_MATHS = re.compile(
-    r"\d\s*([x×*/+^%-]|times|plus|minus|divided|over|percent|squared|cubed)\s*\d?|"
-    r"\b(calculate|sum of|square root|how much is|convert)\b",
-    re.I,
-)
-
-
-# A short follow-up that points back at something ("show me", "do it", "open that")
-# needs the conversation and the tools, not small talk.
-_FOLLOW_UP = re.compile(r"^\W*(\w+\W+){0,3}(it|that|this|those|them|me)\W*$", re.I)
-# Only these questions get Ultron's creator or setup notes on Apple's model: given
-# every time, the small model recited them in unrelated answers.
-_ASKS_WHO = re.compile(
-    r"\b(who (made|created|built|are) you|your (creator|maker)|who am i|"
-    r"know (who|me))\b",
-    re.I,
-)
-_ASKS_SETUP = re.compile(
-    r"\b(what (ai|model|llm)|run(ning)? on|your (setup|brain|model)|which (ai|model)|"
-    r"are you (claude|apple|siri|gpt))\b",
-    re.I,
-)
-
-
-# Short commands and confirmations ("go ahead", "stop", "yes") act on something:
-# Apple's model can't act, and once answered "Stopped, sir." to "ok go a head".
-_SHORT_COMMAND = re.compile(
-    r"\W*((ok(ay)?|yes|yeah|yep|right|sure|no|nope)[,.!]?\s*)*"
-    r"(go(\s+a\s*head)?|go for it|stop( it)?|cancel( it)?|do it|yes|yeah|yep|no|nope)?"
-    r"(\s+please)?\W*",
-    re.I,
-)
-
-
-def _chat_only(said: str) -> bool:
-    """True when nothing in `said` points at a tool, live data, a calculation or a
-    follow-up on something earlier."""
-    said = said or ""
-    return not (
-        _NEEDS_TOOLS.search(said)
-        or _MATHS.search(said)
-        or _FOLLOW_UP.match(said)
-        or _SHORT_COMMAND.fullmatch(said)
-    )
-
-
 # Tool steps whose answer must come from the model that is driving them.
 _CLAUDE_ONLY_TOOLS = ("desktop_", "browser_", "pilot", "self_dev", "bugbounty_")
 
@@ -1733,8 +1673,8 @@ def _apple_finish(question: str, said_first: str, results: list[str]):
 
 
 def _apple_answer(messages: list[dict[str, Any]], extra: str):
-    """Answer on Apple's on-device model. Returns True when it answered, False when the
-    main brain should (it handed off, or it isn't available)."""
+    """Answer on Apple's on-device model. The short answer is checked whole before any
+    of it is said. True when it answered; False when Claude should."""
     system = (
         " ".join(
             m["content"]
@@ -1743,30 +1683,22 @@ def _apple_answer(messages: list[dict[str, Any]], extra: str):
         )
         or "You are Ultron, the user's calm, precise and loyal personal AI assistant."
     )
-    t, got = time.time(), False
+    t = time.time()
     try:
-        for delta in apple_chat.stream(system + extra, messages):
-            if not got:
-                _BRAIN.update(
-                    t=t, model="apple/on-device", ms=int((time.time() - t) * 1000)
-                )
-                got = True
-            yield delta
-        return True
-    except apple_chat.Handoff as said:
-        q = next(
-            (m.get("content") for m in reversed(messages) if m.get("role") == "user"),
-            "",
-        )
-        logger.warning(
-            "Apple's model handed off %r (it said %r)", str(q)[:80], str(said)[:40]
-        )
+        text = "".join(apple_chat.stream(system + extra, messages)).strip()
+    except apple_chat.Handoff:
+        text = "HANDOFF"
     except Exception as exc:
-        if got:  # half spoken: don't start over with another brain
-            logger.warning("Apple's model stopped mid-answer: %s", exc)
-            return True
         logger.warning("Apple's model unavailable (%s); using the main brain", exc)
-    return False
+        return False
+    if not text or "HANDOFF" in text.upper():
+        logger.warning(
+            "Apple's model handed off: %r", str(messages[-1].get("content"))[:80]
+        )
+        return False
+    _BRAIN.update(t=t, model="apple/on-device", ms=int((time.time() - t) * 1000))
+    yield text
+    return True
 
 
 def reply_events(conv: str, messages: list[dict[str, Any]]):
@@ -1857,28 +1789,30 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             {"role": "user", "content": last},
         ]
     own_browser = bool(_ULTRON_BROWSER.search(" ".join([*said_before[-4:], last])))
+    # Apple's on-device model sorts the message; plain talk it answers itself (free,
+    # private). Everything else, or any failure, goes to Claude below.
+    if apple_chat.enabled() and not (
+        desktop_control_enabled() and _PC_TASK.search(last)
+    ):
+        try:
+            kind = apple_chat.route(last)
+        except Exception as exc:
+            logger.warning("Apple's model couldn't sort the message (%s)", exc)
+            kind = ""
+        if kind == apple_chat.TALK:
+            now = f"{datetime.now():%A %d %B %Y, %I:%M %p}"
+            if (
+                yield from _apple_answer(
+                    messages, f"{memory} Current local time: {now}."
+                )
+            ):
+                return
     yield {"type": "effort", "level": "easy", "round": 0}
     try:
         live = _prefetch(conv, last, " ".join(said_before[-3:]))
     except Exception:  # live data is a bonus; never block the answer
         logger.exception("ultron prefetch failed")
         live = None
-    useful = bool(live) and not re.search(r'Tool failed|"error"|:\n\[\]$', live)
-    if (
-        not useful  # a prefetch that failed or found nothing isn't live data
-        and apple_chat.enabled()
-        and _chat_only(last)
-        and not (desktop_control_enabled() and _PC_TASK.search(last))
-    ):
-        now = f"{datetime.now():%A %d %B %Y, %I:%M %p}"
-        extra = (
-            (_CREATOR if _ASKS_WHO.search(last) else "")
-            + memory
-            + (_brain_note(on_device=True) if _ASKS_SETUP.search(last) else "")
-            + f" Current local time: {now}."
-        )
-        if (yield from _apple_answer(messages, extra)):
-            return
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
         yield {"type": "effort", "level": "normal", "round": 0}
         logger.warning("ultron prefetch -> %s", live[:160].replace("\n", " "))
