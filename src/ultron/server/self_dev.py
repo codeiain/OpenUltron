@@ -8,10 +8,10 @@ tests it touched), commits on that branch and tells you what happened. Phase 0
 never pushes or merges.
 
 The agent is Claude Code run headless. With ULTRON_PROVIDER=claude-code (the Mac
-setup) it uses the local `claude` and the user's own Claude login, on Sonnet, with the
-user's settings, plugins and MCP servers left out. Otherwise it runs against OmniRoute
-(Anthropic-format endpoint) in its own config folder, so it never sees the user's
-Claude login or settings.
+setup) it uses the local `claude` and the user's own Claude login (Haiku plans and
+reviews, Sonnet codes), with the user's settings, plugins and MCP servers left out.
+Otherwise it runs against OmniRoute (Anthropic-format endpoint) in its own config
+folder, so it never sees the user's Claude login or settings.
 ponytail: one job at a time; a queue when anyone needs two.
 """
 
@@ -36,8 +36,10 @@ HOME = get_config_dir() / "self-dev"
 PLANNER = os.environ.get("ULTRON_DEV_PLANNER", "nvidia/moonshotai/kimi-k3.1-pro")
 CODER = os.environ.get("ULTRON_DEV_CODER", "nvidia/minimaxai/minimax-m3.1-flash")
 OMNIROUTE = os.environ.get("ULTRON_DEV_GATEWAY", "http://127.0.0.1:20128")
-# Login mode (the user's own Claude Code sign-in) uses Sonnet for every step.
-_LOGIN_MODEL = "sonnet"
+# Login mode (the user's own Claude Code sign-in): Haiku reads, plans and reviews;
+# Sonnet only writes the code. Those reading passes each start from scratch, so on
+# Sonnet they were most of a job's token use.
+_LOGIN_MODELS = {"planner": "haiku", "coder": "sonnet", "reviewer": "haiku"}
 
 
 def _login_mode() -> bool:
@@ -54,7 +56,7 @@ def _model(role: str) -> str:
     if env:
         return env
     if _login_mode():
-        return _LOGIN_MODEL
+        return _LOGIN_MODELS[role]
     return {"planner": PLANNER, "coder": CODER, "reviewer": REVIEWER}[role]
 
 

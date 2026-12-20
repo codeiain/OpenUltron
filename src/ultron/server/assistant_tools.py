@@ -120,13 +120,15 @@ TOOLS = [
         [
             _fn(
                 "reminder_list",
-                "What's on one of the user's Apple Reminders lists (e.g. Shopping).",
+                "What's on one of the user's Apple Reminders lists (a to-do list, not a note: "
+                "for 'my X note' use read_note).",
                 {"list": _S},
                 ["list"],
             ),
             _fn(
                 "add_to_list",
-                "Add an item to one of the user's Apple Reminders lists (e.g. milk to Shopping).",
+                "Add an item to one of the user's Apple Reminders lists (not a note: for "
+                "'add to my X note' use add_to_note).",
                 {"item": _S, "list": _S},
                 ["item", "list"],
             ),

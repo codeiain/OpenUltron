@@ -247,7 +247,7 @@ def test_login_mode_uses_your_claude_and_no_gateway(monkeypatch, tmp_path):
     assert "ANTHROPIC_BASE_URL" not in env, monkeypatch_note
     assert env.get("CLAUDE_CONFIG_DIR") != str(sd.HOME / "claude-config")
     assert "ANTHROPIC_API_KEY" not in env  # your Pro login, never an API key
-    assert args[args.index("--model") + 1] == "sonnet"
+    assert args[args.index("--model") + 1] == "haiku"  # planning runs on Haiku
     assert "--strict-mcp-config" in args  # your MCP servers stay out of it
     assert seen.get("start_new_session") is True  # so stop can end its whole group
 
@@ -298,3 +298,19 @@ def test_rules_without_agents_md(tmp_path, monkeypatch):
     assert sd._rules().startswith("Use ruff.")
     (tmp_path / "AGENTS.md").write_text("Agents first.")
     assert sd._rules().startswith("Agents first.")
+
+
+def test_login_mode_models(monkeypatch):
+    """Haiku reads and reviews; Sonnet writes the code (the costly reading passes
+    were all on Sonnet)."""
+    from ultron.server import self_dev as sd
+
+    monkeypatch.setenv("ULTRON_PROVIDER", "claude-code")
+    monkeypatch.delenv("ULTRON_DEV_GATEWAY", raising=False)
+    for role in ("PLANNER", "CODER", "REVIEWER"):
+        monkeypatch.delenv(f"ULTRON_DEV_{role}", raising=False)
+    assert sd._model("planner") == "haiku"
+    assert sd._model("reviewer") == "haiku"
+    assert sd._model("coder") == "sonnet"
+    monkeypatch.setenv("ULTRON_DEV_PLANNER", "sonnet")  # still overridable
+    assert sd._model("planner") == "sonnet"

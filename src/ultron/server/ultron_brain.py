@@ -1639,6 +1639,42 @@ def _chat_only(said: str) -> bool:
     return not (_NEEDS_TOOLS.search(said or "") or _MATHS.search(said or ""))
 
 
+# Tool steps whose answer must come from the model that is driving them.
+_CLAUDE_ONLY_TOOLS = ("desktop_", "browser_", "pilot", "self_dev", "bugbounty_")
+
+
+def _apple_finish(question: str, said_first: str, results: list[str]):
+    """After a tool ran, Apple's on-device model writes the spoken answer from its
+    results (saves Claude a second call). The short answer is checked whole before
+    any of it is said. True when it answered; False when Claude should."""
+    system = (
+        "You are Ultron, the user's calm, precise and loyal personal AI assistant. "
+        "Address the user as sir."
+    )
+    if said_first:
+        system += f' You already told the user: "{said_first[:300]}". Don\'t repeat it.'
+    data = "\n\n".join(r[:1500] for r in results)[:3500]
+    turn = {"role": "user", "content": f"{question}\n\nTool results:\n{data}"}
+    t = time.time()
+    try:
+        text = "".join(apple_chat.stream(system, [turn], rules=apple_chat.FINISH_RULES))
+    except apple_chat.Handoff:
+        text = "HANDOFF"
+    except Exception as exc:
+        logger.warning("Apple's model couldn't answer after the tool (%s)", exc)
+        return False
+    text = text.replace("\\n", " ").strip()
+    # A handoff anywhere, or an answer that is mostly pasted data: Claude answers.
+    if not text or "HANDOFF" in text.upper() or text.count("\n") > 4:
+        logger.warning(
+            "Apple's model handed the answer back to Claude: %r", question[:80]
+        )
+        return False
+    _BRAIN.update(t=t, model="apple/on-device", ms=int((time.time() - t) * 1000))
+    yield text
+    return True
+
+
 def _apple_answer(messages: list[dict[str, Any]], extra: str):
     """Answer on Apple's on-device model. Returns True when it answered, False when the
     main brain should (it handed off, or it isn't available)."""
@@ -1982,6 +2018,29 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         if conv in _FINAL:
             yield (" " if shown else "") + _FINAL.pop(conv)
             return
+        # Apple's on-device model writes the answer from the results (free), unless
+        # the step is one Claude must drive; Claude takes over if it hands off.
+        names = [c.get("function", {}).get("name", "") for c in calls]
+        if (
+            rounds == 1
+            and apple_chat.enabled()
+            and not any(n.startswith(_CLAUDE_ONLY_TOOLS) for n in names)
+        ):
+            results = [m["content"] for m in convo if m.get("role") == "tool"]
+            first = convo[-len(calls) - 1].get("content") or ""
+            gen = _apple_finish(last, first, results)
+            pre = " " if shown else ""
+            answered = False
+            while True:
+                try:
+                    delta = next(gen)
+                except StopIteration as stop:
+                    answered = bool(stop.value)
+                    break
+                yield pre + delta
+                pre, shown = "", True
+            if answered:
+                return
     msg = _chat(convo, tools=False)
     # Out of rounds: never show raw "<tool_call>" text to the user.
     text = re.sub(

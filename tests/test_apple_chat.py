@@ -192,3 +192,120 @@ def test_failed_prefetch_still_goes_to_apple(brain, monkeypatch):
     monkeypatch.setattr(apple_chat, "stream", apple)
     out = list(b.reply_events("t", [{"role": "user", "content": "tell me a joke"}]))
     assert _text(out) == "Here's one." and brain["claude"] == 0
+
+
+# -- Apple writes the answer after a tool runs (saves Claude's second call) -----------
+
+
+def _tool_round_claude(calls_made, tool="get_weather", args='{"location": "Leeds"}'):
+    def claude(convo, *a, **k):
+        calls_made.append(convo)
+        if len(calls_made) == 1:
+            call = {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": tool, "arguments": args},
+            }
+            return {"content": "", "tool_calls": [call]}
+            yield  # pragma: no cover
+        yield "Claude's answer."
+        return {"content": "Claude's answer."}
+
+    return claude
+
+
+def test_apple_writes_the_answer_after_a_tool(brain, monkeypatch):
+    calls = []
+    seen = {}
+    monkeypatch.setattr(b, "_chat_stream", _tool_round_claude(calls))
+    monkeypatch.setattr(
+        b, "_run_tool", lambda conv, name, args, said="": "Leeds: 6C, rain"
+    )
+
+    def apple(system, turns, rules=None):
+        seen.update(system=system, turns=turns, rules=rules)
+        yield "It's 6 degrees and raining in Leeds, sir."
+        return "It's 6 degrees and raining in Leeds, sir."
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    out = list(
+        b.reply_events(
+            "t", [{"role": "user", "content": "what's the weather in Leeds"}]
+        )
+    )
+    assert _text(out) == "It's 6 degrees and raining in Leeds, sir."
+    assert len(calls) == 1  # Claude only picked the tool
+    assert "Leeds: 6C, rain" in seen["turns"][-1]["content"]
+    assert "tool results" in seen["rules"].lower()
+    assert b._BRAIN["model"] == "apple/on-device"
+
+
+def test_claude_answers_when_apple_hands_off_after_a_tool(brain, monkeypatch):
+    calls = []
+    monkeypatch.setattr(b, "_chat_stream", _tool_round_claude(calls))
+    monkeypatch.setattr(
+        b, "_run_tool", lambda conv, name, args, said="": "Leeds: 6C, rain"
+    )
+
+    def apple(system, turns, rules=None):
+        raise apple_chat.Handoff("HANDOFF")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    out = list(
+        b.reply_events(
+            "t", [{"role": "user", "content": "what's the weather in Leeds"}]
+        )
+    )
+    assert _text(out) == "Claude's answer." and len(calls) == 2
+
+
+def test_screen_and_browser_steps_stay_with_claude(brain, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        b, "_chat_stream", _tool_round_claude(calls, "desktop_click", '{"id": 3}')
+    )
+    monkeypatch.setattr(b, "_run_tool", lambda conv, name, args, said="": "clicked")
+    monkeypatch.setattr(apple_chat, "stream", lambda *a, **k: pytest.fail("Apple"))
+    list(
+        b.reply_events(
+            "t", [{"role": "user", "content": "what's the weather in Leeds"}]
+        )
+    )
+    assert len(calls) == 2
+
+
+def test_handoff_anywhere_in_the_after_tool_answer(brain, monkeypatch):
+    """Apple said "I cannot access the note. HANDOFF." and it was spoken: the whole
+    short answer is checked before anything is said."""
+    calls = []
+    monkeypatch.setattr(b, "_chat_stream", _tool_round_claude(calls))
+    monkeypatch.setattr(b, "_run_tool", lambda conv, name, args, said="": "Tool failed")
+
+    def apple(system, turns, rules=None):
+        yield "I cannot access the Shopping note. HANDOFF."
+        return "I cannot access the Shopping note. HANDOFF."
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    out = list(
+        b.reply_events("t", [{"role": "user", "content": "read my shopping note"}])
+    )
+    assert _text(out) == "Claude's answer." and len(calls) == 2
+
+
+def test_after_tool_prompt_has_no_creator_line(brain, monkeypatch):
+    """The creator line made every after-tool answer start "You created me, sir."."""
+    calls, seen = [], {}
+    monkeypatch.setattr(b, "_chat_stream", _tool_round_claude(calls))
+    monkeypatch.setattr(b, "_run_tool", lambda conv, name, args, said="": "Leeds: 6C")
+
+    def apple(system, turns, rules=None):
+        seen["system"] = system
+        yield "Six degrees, sir."
+        return "Six degrees, sir."
+
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    out = list(b.reply_events("t", [{"role": "user", "content": "weather in Leeds"}]))
+    assert _text(out) == "Six degrees, sir."
+    assert "created" not in seen["system"].lower()
+    assert "own words" in apple_chat.FINISH_RULES
