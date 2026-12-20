@@ -115,6 +115,12 @@ end run
 """
 )
 
+# Same as reading, and the note is also opened in the Notes app.
+_OPEN = _READ.replace(
+    "        set tx to (get plaintext of x)",
+    "        set tx to (get plaintext of x)\n        show x\n        activate",
+)
+
 _ADD = (
     _HEAD
     + "    set q to item 1 of argv\n    set b to item 2 of argv\n"
@@ -219,6 +225,15 @@ def find_notes(query: str, folder: str | None = None) -> list[dict[str, str]]:
 
 def read_note(title: str) -> dict[str, Any]:
     out = _run(_READ, title.strip())
+    if not out:
+        return {"error": f"No note called {title!r}."}
+    name, folder, text = (out.split(US, 2) + ["", ""])[:3]
+    return {"title": name, "folder": folder, "text": text.strip()[:_READ_LIMIT]}
+
+
+def open_note(title: str) -> dict[str, Any]:
+    """Open the note in the Notes app; returns its text, like read_note."""
+    out = _run(_OPEN, title.strip())
     if not out:
         return {"error": f"No note called {title!r}."}
     name, folder, text = (out.split(US, 2) + ["", ""])[:3]

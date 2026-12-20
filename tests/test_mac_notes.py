@@ -152,8 +152,27 @@ def test_read_note_is_shown_in_the_app(notes, monkeypatch):
     at.run("read_note", {"title": "shopping"}, "read my shopping note")
     app = FastAPI()
     app.include_router(ultron_router)
-    note = TestClient(app, base_url="http://127.0.0.1").get(
-        "/v1/ultron/events?client=desktop"
-    ).json()["note"]
+    note = (
+        TestClient(app, base_url="http://127.0.0.1")
+        .get("/v1/ultron/events?client=desktop")
+        .json()["note"]
+    )
     assert note["title"] == "Shopping" and note["text"] == "Wine\nMayo"
     assert note["at"] > 0
+
+
+def test_open_note_shows_it_in_notes_and_the_viewer(notes):
+    fake, calls = notes
+    fake.reply = f"Selected Time Travel{US}Notes{US}Paradoxes..."
+    out = at.run("open_note", {"title": "time travel"}, "open my time travel note")
+    script, args = calls[0]
+    assert args == ["time travel"] and "show x" in script
+    assert out["data"]["title"] == "Selected Time Travel"
+    assert at.NOTE_VIEW["title"] == "Selected Time Travel" and at.NOTE_VIEW["at"] > 0
+
+
+def test_open_missing_note(notes):
+    fake, _ = notes
+    fake.reply = ""
+    out = at.run("open_note", {"title": "nope"}, "open my nope note")
+    assert "No note" in out["data"]["error"]

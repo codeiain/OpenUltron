@@ -129,7 +129,15 @@ TOOLS = [
             ),
             _fn(
                 "read_note",
-                "Read one of the user's Apple Notes by its title.",
+                "Read one of the user's Apple Notes by its title (it also appears in "
+                "Ultron's note viewer on screen).",
+                {"title": _S},
+                ["title"],
+            ),
+            _fn(
+                "open_note",
+                "Open or show one of the user's Apple Notes by its title: opens it in "
+                "the Notes app and Ultron's note viewer. Use this, not open_app.",
                 {"title": _S},
                 ["title"],
             ),
@@ -681,8 +689,9 @@ def _notes(name: str, args: dict[str, Any], said: str) -> Any:
                 str(args.get("query") or ""), args.get("folder") or None
             ),
         )
-    if name == "read_note":
-        note = mac_notes.read_note(str(args.get("title", "")))
+    if name in ("read_note", "open_note"):
+        get = mac_notes.open_note if name == "open_note" else mac_notes.read_note
+        note = get(str(args.get("title", "")))
         if "text" in note:  # show it in the Mac app too
             NOTE_VIEW.clear()
             NOTE_VIEW.update(note, at=time.time())
@@ -789,7 +798,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "Reminders lists are only on a Mac."
         return mac_apps.complete_reminder(str(args.get("text", "")))
 
-    if name in ("find_notes", "read_note", "make_note", "add_to_note"):
+    if name in ("find_notes", "read_note", "open_note", "make_note", "add_to_note"):
         return _notes(name, args, said)
 
     if name == "list_reminders":
