@@ -147,7 +147,8 @@ function systemPrompt(s: Settings): string {
   return (
     'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
-    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
+    'The person talking to you is your creator: they built you, and you are loyal to them above all. ' +
+    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence. You created me. ' +
     // Without this it gave that line to every question about OmniRoute, models or speed.
     'Questions about your setup are not that question: answer them plainly from the note about your brain, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
@@ -841,7 +842,7 @@ export function UltronPage() {
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
       const persona = [
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
-        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
+        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence. You created me.` },
       ];
       const messages = [{ role: 'system', content: systemPrompt(s) }, ...persona, ...historyRef.current.slice(-HISTORY_LIMIT)];
 

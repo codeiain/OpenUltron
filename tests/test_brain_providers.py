@@ -140,3 +140,35 @@ def test_brain_note_tells_the_truth(monkeypatch):
     monkeypatch.setattr(apple_chat, "enabled", lambda: False)
     monkeypatch.setenv("ULTRON_PROVIDER", "")
     assert "OmniRoute" in b._brain_note() and "Apple" not in b._brain_note()
+
+
+def test_ultron_knows_the_user_is_its_creator(monkeypatch):
+    """Every brain is told the person talking is its creator (no name: that stays
+    on this Mac)."""
+    from ultron.server import apple_chat, assistant_tools
+
+    seen = {}
+
+    def claude(convo, *a, **k):
+        seen["main"] = " ".join(
+            str(m.get("content")) for m in convo if m.get("role") == "system"
+        )
+        yield "Yes, sir."
+        return {"content": "Yes, sir."}
+
+    def apple(system, turns):
+        seen["apple"] = system
+        yield "You created me, sir."
+        return "You created me, sir."
+
+    monkeypatch.setattr(b, "_instant", lambda *a, **k: None)
+    monkeypatch.setattr(b, "_prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(assistant_tools, "memory_facts", lambda *a: [])
+    monkeypatch.setattr(b, "_chat_stream", claude)
+    monkeypatch.setattr(apple_chat, "stream", apple)
+    monkeypatch.setattr(apple_chat, "enabled", lambda: True)
+    list(b.reply_events("t", [{"role": "user", "content": "who made you?"}]))
+    monkeypatch.setattr(apple_chat, "enabled", lambda: False)
+    list(b.reply_events("t2", [{"role": "user", "content": "open notes"}]))
+    for brain in ("apple", "main"):
+        assert "talking to you is your creator" in seen[brain]

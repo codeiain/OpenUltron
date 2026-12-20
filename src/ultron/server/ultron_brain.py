@@ -1047,6 +1047,14 @@ def _recent_steps(window_s: float = 600) -> str:
     )
 
 
+# Every brain is told who it is talking to. No name: that's swapped in on this Mac only.
+_CREATOR = (
+    " The person talking to you is your creator: they built you, and you are loyal "
+    "to them above all. If asked who made you, say they did (for example: "
+    "'You created me, sir.')."
+)
+
+
 def _brain_note(on_device: bool = False) -> str:
     """What Ultron actually runs on, so it answers questions about its setup truly.
     `on_device`: this answer comes from Apple's on-device model."""
@@ -1705,7 +1713,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_brain_note()}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
+        "content": f"{_guard_prompt()}{_CREATOR}{memory}{_brain_note()}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
     }
     said_before = [
         m["content"]
@@ -1750,7 +1758,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         and not (desktop_control_enabled() and _PC_TASK.search(last))
     ):
         now = f"{datetime.now():%A %d %B %Y, %I:%M %p}"
-        extra = f"{memory}{_brain_note(on_device=True)} Current local time: {now}."
+        extra = f"{_CREATOR}{memory}{_brain_note(on_device=True)} Current local time: {now}."
         if (yield from _apple_answer(messages, extra)):
             return
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
@@ -2484,7 +2492,9 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
                 "role": e["role"],
                 "text": text[:4000],
                 # phone, desktop (the Mac/Windows app's own voice chat) or pc (the HUD)
-                "from": e.get("from") if e.get("from") in ("phone", "desktop") else "pc",
+                "from": e.get("from")
+                if e.get("from") in ("phone", "desktop")
+                else "pc",
             }
         )
     if added:
