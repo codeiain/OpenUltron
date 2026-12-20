@@ -17,7 +17,7 @@ enum OrbArt {
     private static let dots: [Dot] = {
         var rng = SystemRandomNumberGenerator()
         func r() -> CGFloat { CGFloat.random(in: 0...1, using: &rng) }
-        return (0..<4200).map { _ in
+        return (0..<2800).map { _ in
             // Fine dust filling the whole cloud, with a denser, brighter rim.
             let edge = r() < 0.38
             let reach = edge ? 1 - pow(r(), 2.5) * 0.18 : sqrt(r()) * 0.97
@@ -123,14 +123,21 @@ enum OrbArt {
         ctx.drawRadialGradient(halo, startCenter: c, startRadius: 0, endCenter: c, endRadius: base * 1.4, options: [])
 
         // The dust: added light, so dense places (the rim) glow.
+        // Drawn in 6 brightness groups, one fill each: a colour per dot cost ~40% CPU.
         let (r, g, b) = (tint.redComponent, tint.greenComponent, tint.blueComponent)
+        let groups = (0..<6).map { _ in CGMutablePath() }
         for d in dots {
             let a = d.angle + t * 0.04 * (1 + d.drift)  // the cloud turns slowly, dots drift
             let edge = radius(a, t * wobble, base, wobble)
             let rr = edge * d.reach * (1 + 0.012 * sin(t * 2 + d.angle * 7))
             let x = c.x + cos(a) * rr, y = c.y + sin(a) * rr * 0.96
-            ctx.setFillColor(red: r, green: g + 0.12 * d.glow, blue: b + 0.1 * d.glow, alpha: min(1, d.glow * bright))
-            ctx.fill(CGRect(x: x, y: y, width: d.size, height: d.size))
+            groups[min(5, Int(d.glow * 6))].addRect(CGRect(x: x, y: y, width: d.size, height: d.size))
+        }
+        for (i, path) in groups.enumerated() {
+            let glow = (CGFloat(i) + 0.5) / 6
+            ctx.setFillColor(red: r, green: g + 0.12 * glow, blue: b + 0.1 * glow, alpha: min(1, glow * bright))
+            ctx.addPath(path)
+            ctx.fillPath()
         }
         // A soft bright heart instead of a dot.
         let heart = CGGradient(

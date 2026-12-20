@@ -13,6 +13,8 @@
     <key>LSUIElement</key><true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Ultron listens for “Ultron” and your question.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Vision mode lets Ultron look through your camera when you ask it what it sees.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Ultron turns your speech into text on this Mac; audio never leaves it.</string>
     <key>NSAppleEventsUsageDescription</key>

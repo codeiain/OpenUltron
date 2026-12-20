@@ -51,9 +51,15 @@ final class OrbView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        // 30 frames a second while Ultron is busy, 20 at rest (it's on screen all day).
+        var last = Date()
         timer = Timer.scheduledTimer(withTimeInterval: 1 / 30, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.phase += 1.0 / 30  // seconds; OrbArt sets the pace per state
+            let now = Date()
+            let gap = now.timeIntervalSince(last)
+            if !self.state.active && gap < 1.0 / 20 { return }
+            last = now
+            self.phase += CGFloat(gap)  // seconds; OrbArt sets the pace per state
             self.needsDisplay = true
         }
     }
