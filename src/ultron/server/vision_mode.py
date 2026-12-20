@@ -43,6 +43,18 @@ CLOUD = [
         "OPENROUTER_API_KEY",
         "google/gemma-4-26b-a4b-it:free",
     ),
+    # The free pool is often busy (429/503, 2026-12-20): every free vision model is
+    # a backup, so one of them usually answers.
+    (
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+        "google/gemma-4-31b-it:free",
+    ),
+    (
+        "https://openrouter.ai/api/v1",
+        "OPENROUTER_API_KEY",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    ),
 ]
 
 PROMPT = (

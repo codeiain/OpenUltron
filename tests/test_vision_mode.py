@@ -113,3 +113,16 @@ def test_a_failed_vision_model_is_skipped_for_a_while(monkeypatch):
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert tried == ["m1"]  # the second look went straight to the local model
+
+
+def test_every_free_openrouter_vision_model_is_a_backup():
+    """The free models share upstream limits and are often busy: try them all."""
+    from ultron.server import vision_mode
+
+    routed = {m for _, key, m in vision_mode.CLOUD if key == "OPENROUTER_API_KEY"}
+    assert {
+        "nvidia/nemotron-3.5-super-vl:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "google/gemma-4-31b-it:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    } <= routed
