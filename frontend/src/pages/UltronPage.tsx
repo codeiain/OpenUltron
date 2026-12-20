@@ -294,6 +294,9 @@ export function UltronPage() {
   }, [vision, visionFloat]);
   const visionSeen = useRef(-1);
   const pollRef = useRef<(() => void) | null>(null);
+  // Newest shared-history line already shown: the Mac/desktop app's own voice chat
+  // (the orb) is added to this chat as it happens. 0 until the first load.
+  const desktopSeenRef = useRef(0);
   tourRef.current = tour;
   const closeTour = useCallback(() => {
     localStorage.setItem('ultron.toured', '1');
@@ -331,7 +334,8 @@ export function UltronPage() {
     if (onPhone()) setLinkState(ok ? 'synced' : 'standalone');
     // Shared chat: show where you left off (on the PC or the phone), and remember it.
     const past = await fetchHistory();
-    setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'phone' ? 'phone' : undefined }))));
+    desktopSeenRef.current = Math.max(desktopSeenRef.current, ...past.map((e) => e.ts), 1);
+    setLog((l) => (l.length ? l : past.map((e) => ({ role: e.role, text: e.text, meta: e.from === 'pc' ? undefined : e.from }))));
     const fresh = Number(localStorage.getItem(FRESH_KEY) || 0); // "new conversation"
     if (!historyRef.current.length)
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
@@ -1037,6 +1041,17 @@ export function UltronPage() {
           const va = d?.vision_at ?? 0;
           if (visionSeen.current >= 0 && va > visionSeen.current) setVision(!!d?.vision_on);
           visionSeen.current = va;
+          // What was said to the orb (the desktop app) shows up in this chat too.
+          if (desktopSeenRef.current > 0)
+            void fetchHistory(20).then((es) => {
+              const fresh = es.filter((e) => e.from === 'desktop' && e.ts > desktopSeenRef.current);
+              if (!fresh.length) return;
+              desktopSeenRef.current = Math.max(...fresh.map((e) => e.ts));
+              setLog((l) => [...l, ...fresh.map((e) => ({ role: e.role, text: e.text, meta: 'desktop' }))]);
+              historyRef.current.push(
+                ...fresh.map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text })),
+              );
+            });
           for (const ev of d?.events ?? []) {
             if (phaseRef.current === 'idle' || phaseRef.current === 'listening') void announce(ev.text);
             else say({ role: 'system', text: ev.text });

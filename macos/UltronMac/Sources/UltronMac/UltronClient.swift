@@ -71,6 +71,13 @@ struct UltronClient {
         URLSession.shared.dataTask(with: req).resume()
     }
 
+    /// Save one exchange to the shared history, so the HUD's chat shows it too.
+    func logTurn(user: String, reply: String) {
+        let entries = HistoryEntry.turn(user: user, reply: reply, at: Date().timeIntervalSince1970)
+        guard let body = try? JSONEncoder().encode(["entries": entries]) else { return }
+        URLSession.shared.dataTask(with: post("v1/ultron/history", json: body, timeout: 5)).resume()
+    }
+
     func events() async throws -> EventsResponse {
         var c = URLComponents(
             url: base.appendingPathComponent("v1/ultron/events"), resolvingAgainstBaseURL: false)!

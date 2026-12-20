@@ -90,3 +90,20 @@ public enum Persona {
         ] + history.suffix(12)
     }
 }
+
+/// One line of the shared chat history the HUD shows (`POST /v1/ultron/history`).
+public struct HistoryEntry: Encodable, Sendable {
+    public let id: String
+    public let ts: Double
+    public let role: String  // "user" or "ultron"
+    public let text: String
+    public let from: String
+
+    /// A question and its answer from the Mac app, in order.
+    public static func turn(user: String, reply: String, at: Double) -> [HistoryEntry] {
+        [
+            HistoryEntry(id: "desktop-\(UUID().uuidString)", ts: at, role: "user", text: user, from: "desktop"),
+            HistoryEntry(id: "desktop-\(UUID().uuidString)", ts: at + 0.001, role: "ultron", text: reply, from: "desktop"),
+        ]
+    }
+}

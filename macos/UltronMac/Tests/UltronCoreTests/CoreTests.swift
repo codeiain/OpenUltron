@@ -62,6 +62,18 @@ final class APITests: XCTestCase {
         XCTAssertNil(none.note)  // nothing read yet
     }
 
+    func testHistoryTurnEncodes() throws {
+        let turn = HistoryEntry.turn(user: "what time is it", reply: "Ten past ten, sir.", at: 100)
+        let data = try JSONEncoder().encode(["entries": turn])
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: [[String: Any]]]
+        let entries = obj["entries"]!
+        XCTAssertEqual(entries.map { $0["role"] as? String }, ["user", "ultron"])
+        XCTAssertEqual(entries.map { $0["from"] as? String }, ["desktop", "desktop"])
+        XCTAssertEqual(entries[1]["text"] as? String, "Ten past ten, sir.")
+        XCTAssertNotEqual(entries[0]["id"] as? String, entries[1]["id"] as? String)
+        XCTAssertLessThan(entries[0]["ts"] as! Double, entries[1]["ts"] as! Double)
+    }
+
     func testReplyRequestEncodes() throws {
         let req = ReplyRequest(conversationId: "desktop", messages: [Message(role: "user", content: "hi")])
         let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(req)) as! [String: Any]

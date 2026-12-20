@@ -2481,7 +2481,8 @@ def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]
                 "ts": float(e.get("ts") or time.time()),
                 "role": e["role"],
                 "text": text[:4000],
-                "from": "phone" if e.get("from") == "phone" else "pc",
+                # phone, desktop (the Mac/Windows app's own voice chat) or pc (the HUD)
+                "from": e.get("from") if e.get("from") in ("phone", "desktop") else "pc",
             }
         )
     if added:

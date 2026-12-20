@@ -152,7 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 full = full.isEmpty ? sorry : full
             }
             if quiet { bubble.finish() }
-            history.append(Message(role: "assistant", content: full.trimmingCharacters(in: .whitespaces)))
+            let answer = full.trimmingCharacters(in: .whitespacesAndNewlines)
+            history.append(Message(role: "assistant", content: answer))
+            if !answer.isEmpty { client.logTurn(user: question, reply: answer) }  // HUD chat
             ears.hold("thinking", false)
             if !mouth.speaking { settle() }
         }
