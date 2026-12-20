@@ -55,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onClick: { [weak self] in self?.openHUD() },
             menu: { [weak self] in self?.buildMenu() ?? NSMenu() })
         bubble.anchor = { [weak self] in self?.orb.frame }
-        if !UserDefaults.standard.bool(forKey: "orbHidden") { orb.show() }
+        updateOrb()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         refreshMenu()
         wire()
@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(status)
         menu.addItem(.separator())
         menu.addItem(item("Open HUD", #selector(openHUD), key: "h"))
-        menu.addItem(item("Show orb", #selector(toggleOrb), on: orb?.visible ?? true))
+        menu.addItem(item("Show orb", #selector(toggleOrb), on: orbWanted))
         menu.addItem(item("Mute mic", #selector(toggleMute), on: muted))
         menu.addItem(item("Quiet mode (text answers)", #selector(toggleQuiet), on: quiet))
         menu.addItem(item("Start at login", #selector(toggleLogin),
@@ -250,9 +250,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openHUD() { hud.show(services.hudURL) }
 
+    /// The user's choice in the menu ("Show orb").
+    private var orbWanted: Bool { !UserDefaults.standard.bool(forKey: "orbHidden") }
+
+    /// The orb shows when the user wants it, except while Ultron's own window has
+    /// focus (the HUD already shows Ultron there).
+    private func updateOrb() {
+        if orbWanted && !NSApp.isActive { orb.show() } else { orb.hide() }
+    }
+
+    func applicationDidBecomeActive(_ note: Notification) { updateOrb() }
+    func applicationDidResignActive(_ note: Notification) { updateOrb() }
+
     @objc private func toggleOrb() {
-        if orb.visible { orb.hide() } else { orb.show() }
-        UserDefaults.standard.set(!orb.visible, forKey: "orbHidden")
+        UserDefaults.standard.set(orbWanted, forKey: "orbHidden")  // flip the choice
+        updateOrb()
         refreshMenu()
     }
 
