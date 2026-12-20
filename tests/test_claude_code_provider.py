@@ -210,3 +210,42 @@ def test_api_key_not_passed(tmp_path, monkeypatch):
             next(gen)
     except StopIteration as stop:
         assert stop.value["content"] == "clean"
+
+
+def test_later_notes_stay_in_place():
+    """A note added mid-conversation ("the user's request now: use your tools") was
+    hoisted into the system prompt, so after every tool round Claude read it again
+    and repeated the action. Only the leading system messages are the system prompt."""
+    system, transcript = cc.build_prompt(
+        [
+            {"role": "system", "content": "You are Ultron."},
+            {"role": "user", "content": "stop the other task"},
+            {
+                "role": "system",
+                "content": "The user's request now: stop. Use your tools now.",
+            },
+            {
+                "role": "assistant",
+                "content": "Stopping it, sir.",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {
+                            "name": "self_dev",
+                            "arguments": '{"action": "stop"}',
+                        },
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "Stopped."},
+        ],
+        [],
+    )
+    assert "request now" not in system
+    order = [
+        transcript.index(s)
+        for s in ("stop the other task", "request now", "Stopping it, sir.", "Stopped.")
+    ]
+    assert order == sorted(order)
+    assert "[Tool result: self_dev]" in transcript

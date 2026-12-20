@@ -68,25 +68,33 @@ def _call_text(call: dict[str, Any]) -> str:
 def build_prompt(
     messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> tuple[str, str]:
-    """(system prompt, transcript) for one ``claude -p`` run."""
-    system = "\n\n".join(
-        _text(m.get("content")) for m in messages if m.get("role") == "system"
-    )
+    """(system prompt, transcript) for one ``claude -p`` run. Only the leading system
+    messages become the system prompt; a note added later stays where it was, or
+    Claude rereads "use your tools now" after every tool round and repeats itself."""
+    lead = 0
+    while lead < len(messages) and messages[lead].get("role") == "system":
+        lead += 1
+    system = "\n\n".join(_text(m.get("content")) for m in messages[:lead])
     if tools:
         system += _TOOL_RULES + "\n".join(
             json.dumps(t.get("function", t), separators=(",", ":")) for t in tools
         )
     lines: list[str] = []
-    for m in messages:
+    tool_names: dict[str, str] = {}
+    for m in messages[lead:]:
         role = m.get("role")
-        if role == "system":
-            continue
         text = _text(m.get("content")).strip()
+        if role == "system":
+            lines.append(f"[Note]\n{text}")
+            continue
         if role == "assistant":
+            for c in m.get("tool_calls") or []:
+                tool_names[c.get("id", "")] = (c.get("function") or {}).get("name", "")
             calls = "".join(_call_text(c) for c in m.get("tool_calls") or [])
             lines.append(f"[Assistant]\n{(text + chr(10) + calls).strip()}")
         elif role == "tool":
-            lines.append(f"[Tool result]\n{text}")
+            name = tool_names.get(m.get("tool_call_id", ""), "")
+            lines.append(f"[Tool result{': ' + name if name else ''}]\n{text}")
         else:
             lines.append(f"[User]\n{text}")
     lines.append("[Assistant]")

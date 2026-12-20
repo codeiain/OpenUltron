@@ -172,3 +172,36 @@ def test_ultron_knows_the_user_is_its_creator(monkeypatch):
     list(b.reply_events("t2", [{"role": "user", "content": "open notes"}]))
     for brain in ("apple", "main"):
         assert "talking to you is your creator" in seen[brain]
+
+
+def test_words_spoken_before_a_tool_are_kept(monkeypatch):
+    """Text said before a text tool call was dropped from the conversation, so the
+    model said it all again after the tool ran."""
+    from ultron.server import apple_chat, assistant_tools
+
+    rounds = []
+
+    def claude(convo, *a, **k):
+        rounds.append([dict(m) for m in convo])
+        if len(rounds) == 1:
+            text = (
+                "Stopping it now, sir. <tool_call><function=self_dev>"
+                "<parameter=action>status</parameter></function></tool_call>"
+            )
+            yield "Stopping it now, sir. "
+            return {"content": text}
+        yield "Done."
+        return {"content": "Done."}
+
+    monkeypatch.setattr(b, "_instant", lambda *a, **k: None)
+    monkeypatch.setattr(b, "_prefetch", lambda *a, **k: None)
+    monkeypatch.setattr(assistant_tools, "memory_facts", lambda *a: [])
+    monkeypatch.setattr(apple_chat, "enabled", lambda: False)
+    monkeypatch.setattr(b, "_chat_stream", claude)
+    monkeypatch.setattr(
+        b, "_run_tool", lambda conv, name, args, said="": "Nothing running."
+    )
+    list(b.reply_events("t", [{"role": "user", "content": "stop the other task"}]))
+    said = [m for m in rounds[1] if m.get("role") == "assistant"][-1]
+    assert said["content"] == "Stopping it now, sir."
+    assert said["tool_calls"][0]["function"]["name"] == "self_dev"

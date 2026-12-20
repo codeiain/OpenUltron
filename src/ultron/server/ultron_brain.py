@@ -1885,10 +1885,14 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
                 ]
                 continue
             return
+        # Keep what was already said before the call (text calls included), or the
+        # model says it all again after the tool runs.
+        said_first = re.sub(r"<tool_call>.*?(</tool_call>|$)", "", content, flags=re.S)
+        said_first = re.sub(r"<function=.*?(</function>|$)", "", said_first, flags=re.S)
         convo.append(
             {
                 "role": "assistant",
-                "content": content if msg.get("tool_calls") else "",
+                "content": content if msg.get("tool_calls") else said_first.strip(),
                 "tool_calls": calls,
             }
         )
@@ -2526,7 +2530,9 @@ def ultron_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any
 
 @ultron_router.get("/v1/ultron/events")
 def ultron_events(
-    request: Request, client: str = "hud", listening: bool = False
+    request: Request,
+    client: str = "hud",
+    listening: bool = False,
 ) -> dict[str, Any]:
     """Reminders / morning brief waiting to be spoken. The HUD reports when it
     is listening so the background desktop app pauses its own mic (no double answers)."""
@@ -2537,8 +2543,13 @@ def ultron_events(
 
     if client == "hud" and listening:
         assistant_tools._HUD_LISTENING["at"] = _time.time()
-    # A HUD tab that isn't listening leaves events for the desktop app to speak.
-    take = client != "hud" or listening
+    # Updates (reminders, self-dev plans) go to an open HUD's chat, so they show
+    # where the user is talking; the desktop app takes them only when no HUD has
+    # checked in lately (it polls every 4 s while open).
+    now = _time.time()
+    if client == "hud":
+        assistant_tools._HUD_OPEN["at"] = now
+    take = client == "hud" or now - assistant_tools._HUD_OPEN["at"] > 10
     from ultron import owner_lock
     from ultron.server import pilot_mode, sentinel_mode
 
